@@ -1,0 +1,216 @@
+package com.tvremote.app
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tvremote.androidtv.AtvStatus
+import com.tvremote.androidtv.DiscoveredTv
+import com.tvremote.androidtv.PAIRING_CODE_LENGTH
+import com.tvremote.androidtv.Volume
+
+class MainActivity : ComponentActivity() {
+    private val viewModel by viewModels<PocViewModel>()
+    private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.start()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            PocScreen(
+                state = state,
+                onConnect = viewModel::connect,
+                onPair = viewModel::pair,
+                onDisconnect = viewModel::disconnect,
+                onCode = viewModel::submitCode,
+                onCancelCode = viewModel::cancelPairing,
+                onKey = viewModel::key,
+                onType = viewModel::type,
+                onOpen = viewModel::open,
+                onMeasure = viewModel::measureDelay,
+            )
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val allowed = Build.VERSION.SDK_INT < 37 ||
+            checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+        if (allowed) viewModel.start() else askForNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) viewModel.stop()
+    }
+}
+
+private val keys = listOf(
+    "Up" to KeyEvent.KEYCODE_DPAD_UP,
+    "Down" to KeyEvent.KEYCODE_DPAD_DOWN,
+    "Left" to KeyEvent.KEYCODE_DPAD_LEFT,
+    "Right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+    "OK" to KeyEvent.KEYCODE_DPAD_CENTER,
+    "Back" to KeyEvent.KEYCODE_BACK,
+    "Home" to KeyEvent.KEYCODE_HOME,
+    "Vol+" to KeyEvent.KEYCODE_VOLUME_UP,
+    "Vol-" to KeyEvent.KEYCODE_VOLUME_DOWN,
+    "Mute" to KeyEvent.KEYCODE_VOLUME_MUTE,
+    "Play" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    "Power" to KeyEvent.KEYCODE_POWER,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PocScreen(
+    state: PocState,
+    onConnect: (DiscoveredTv) -> Unit,
+    onPair: (DiscoveredTv) -> Unit,
+    onDisconnect: () -> Unit,
+    onCode: (String) -> Unit,
+    onCancelCode: () -> Unit,
+    onKey: (Int) -> Unit,
+    onType: (String) -> Unit,
+    onOpen: (String) -> Unit,
+    onMeasure: () -> Unit,
+) {
+    var input by rememberSaveable { mutableStateOf("") }
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        if (state.awaitingCode) CodeDialog(state.wrongCode, onCode, onCancelCode)
+        Surface(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.safeDrawingPadding().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(if (state.connectedTo == null) "Not connected" else "Connected: ${state.connectedTo} ${state.status}")
+                state.tvs.forEach { tv ->
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${tv.name} ${tv.host}")
+                        Button({ onPair(tv) }) { Text("Pair") }
+                        if (tv.name in state.paired) {
+                            Button({ onConnect(tv) }) { Text("Connect") }
+                            Button(onDisconnect) { Text("Disconnect") }
+                        }
+                    }
+                }
+                OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), singleLine = true)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button({ onType(input) }) { Text("Type on TV") }
+                    Button({ onOpen(input) }) { Text("Open link") }
+                    Button({ onOpen("https://www.youtube.com") }) { Text("YouTube") }
+                    Button(onMeasure) { Text("Measure") }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    keys.forEach { (label, code) -> Button({ onKey(code) }) { Text(label) } }
+                }
+                LazyColumn(Modifier.weight(1f)) {
+                    items(state.log) { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+    }
+}
+
+/** Sends by itself once the code is complete. */
+@Composable
+private fun CodeDialog(wrongCode: Boolean, onCode: (String) -> Unit, onCancel: () -> Unit) {
+    var code by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Enter the code on your TV") },
+        text = {
+            OutlinedTextField(
+                value = code,
+                onValueChange = { typed ->
+                    val next = typed.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(PAIRING_CODE_LENGTH)
+                    if (next != code && next.length == PAIRING_CODE_LENGTH) onCode(next)
+                    code = next
+                },
+                modifier = Modifier.focusRequester(focus),
+                singleLine = true,
+                isError = wrongCode,
+                supportingText = {
+                    Text(if (wrongCode) "Wrong code. Check the TV and try again." else "6 characters: 0-9 and A-F")
+                },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Ascii,
+                ),
+            )
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        },
+        confirmButton = { TextButton(onCancel) { Text("Cancel") } },
+    )
+}
+
+@Preview
+@Composable
+private fun CodeDialogPreview() {
+    MaterialTheme(colorScheme = darkColorScheme()) { CodeDialog(wrongCode = false, onCode = {}, onCancel = {}) }
+}
+
+@Preview
+@Composable
+private fun CodeDialogWrongCodePreview() {
+    MaterialTheme(colorScheme = darkColorScheme()) { CodeDialog(wrongCode = true, onCode = {}, onCancel = {}) }
+}
+
+@Preview
+@Composable
+private fun PocScreenPreview() {
+    PocScreen(
+        state = PocState(
+            tvs = listOf(DiscoveredTv("Living Room TV", "192.168.1.20", null)),
+            paired = setOf("Living Room TV"),
+            connectedTo = "Living Room TV",
+            status = AtvStatus(ready = true, model = "R3G", poweredOn = true, volume = Volume(12, 100, false)),
+            log = listOf("Connected in 240 ms", "Paired with Living Room TV"),
+        ),
+        onConnect = {}, onPair = {}, onDisconnect = {}, onCode = {}, onCancelCode = {}, onKey = {}, onType = {}, onOpen = {}, onMeasure = {},
+    )
+}

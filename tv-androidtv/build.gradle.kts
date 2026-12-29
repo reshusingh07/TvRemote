@@ -1,0 +1,28 @@
+plugins {
+    alias(libs.plugins.androidLibrary)
+    alias(libs.plugins.wire)
+}
+
+android {
+    namespace = "com.tvremote.androidtv"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
+    defaultConfig { minSdk = 26 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+wire {
+    kotlin {}
+}
+
+dependencies {
+    api(libs.kotlinx.coroutines.core)
+    implementation(libs.wire.runtime)
+    testImplementation(libs.kotlin.test.junit)
+}
