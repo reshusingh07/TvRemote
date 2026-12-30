@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.Phase
 import com.tvremote.androidtv.SavedTv
@@ -21,6 +23,7 @@ import com.tvremote.app.Shortcut
 import com.tvremote.app.readyShortcuts
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -86,18 +89,25 @@ class SheetsTest {
                 currentKey = living.key,
                 connection = ConnectionState(Phase.CONNECTED),
                 onChoose = { events += "choose ${it.key}" },
+                onDisconnect = { events += "disconnect" },
                 onRename = { events += "rename ${it.key}" },
                 onForget = { events += "forget ${it.key}" },
                 onAdd = { events += "add" },
             )
         }
         rule.onNodeWithText("Connected").assertExists()
-        rule.onNodeWithText("10.0.0.2").assertExists()
         tap("Bedroom")
-        tapIcon("Rename Living Room")
-        tapIcon("Forget Bedroom")
+        tapIcon("Options for Living Room")
+        tap("Rename")
+        tapIcon("Options for Bedroom")
+        rule.onNodeWithText("Disconnect").assertDoesNotExist()
+        tap("Forget")
+        tapIcon("Options for Living Room")
+        tap("Disconnect")
+        val smallest = with(rule.density) { 47.9.dp.toPx() }
+        rule.onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach { assertTrue(it.touchBoundsInRoot.height >= smallest, "${it.config}") }
         tap("Add a TV")
-        assertEquals(listOf("choose b", "rename a", "forget b", "add"), events)
+        assertEquals(listOf("choose b", "rename a", "forget b", "disconnect", "add"), events)
     }
 
     @Test

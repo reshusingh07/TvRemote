@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,13 +39,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import com.tvremote.app.R
@@ -80,7 +83,8 @@ internal fun pressEffect(
     shape: Shape,
     light: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = LIGHT_ALPHA),
     pressedScale: Float = PRESSED_SCALE,
-) = PressEffect(shape, light, pressedScale)
+    lightsPress: Boolean = true,
+) = PressEffect(shape, light, pressedScale, lightsPress)
 
 /**
  * A press on the TV. Holding sends more presses instead of one long one, so losing the connection halfway
@@ -108,12 +112,9 @@ internal fun Modifier.pressable(repeats: Boolean, effect: PressEffect, onPress: 
     )
 }
 
-/** A raised key: its edge catches light from above. */
 @Composable
-internal fun Modifier.keySurface(shape: Shape, color: Color = MaterialTheme.colorScheme.surfaceContainer): Modifier {
-    val edge = MaterialTheme.colorScheme.outlineVariant
-    return background(color, shape).border(RemoteDimens.edge, Brush.verticalGradient(listOf(edge, color)), shape)
-}
+internal fun Modifier.keySurface(shape: Shape, color: Color = MaterialTheme.colorScheme.surfaceContainer): Modifier =
+    background(color, shape).border(RemoteDimens.edge, PadColors.edge, shape)
 
 @Composable
 internal fun RemoteKey(
@@ -152,7 +153,7 @@ internal fun LabeledKey(
             .heightIn(min = RemoteDimens.keyHeight)
             .clip(shape)
             .pressable(repeats, pressEffect(shape), onPress)
-            .keySurface(shape),
+            .keySurface(shape, MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -166,35 +167,43 @@ internal fun LabeledKey(
     }
 }
 
+/** For places that cannot grow: large text gets as large as fits. */
+@Composable
+internal fun FittingLabel(text: String, style: TextStyle, modifier: Modifier = Modifier) = Text(
+    text,
+    modifier,
+    style = style,
+    textAlign = TextAlign.Center,
+    autoSize = TextAutoSize.StepBased(minFontSize = with(LocalDensity.current) { RemoteDimens.smallestLabel.toSp() }, maxFontSize = style.fontSize),
+    maxLines = 1,
+)
+
 internal class RockerEnd(
     @param:DrawableRes val icon: Int,
     @param:StringRes val label: Int,
     val onPress: (isRepeat: Boolean) -> Boolean,
 )
 
-/** Two keys in one body, with [content] between them. */
+/** Two keys that repeat while held, in one body with [content] in the middle. Each key is half of it, also below [content]. */
 @Composable
-internal fun Rocker(up: RockerEnd, down: RockerEnd, repeats: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun Rocker(up: RockerEnd, down: RockerEnd, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(RemoteDimens.rockerCorner)
-    Column(
-        modifier.heightIn(min = RemoteDimens.rockerHeight).clip(shape).keySurface(shape),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        RockerKey(up, repeats)
-        content()
-        RockerKey(down, repeats)
+    Box(modifier.heightIn(min = RemoteDimens.keyHeight).clip(shape).keySurface(shape), contentAlignment = Alignment.Center) {
+        Row(Modifier.matchParentSize()) {
+            RockerKey(down, Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart)
+            RockerKey(up, Modifier.weight(1f).fillMaxHeight(), Alignment.CenterEnd)
+        }
+        Box(Modifier.padding(horizontal = RemoteDimens.smallGap + RemoteDimens.keyIcon)) { content() }
     }
 }
 
 @Composable
-private fun RockerKey(end: RockerEnd, repeats: Boolean) {
+private fun RockerKey(end: RockerEnd, modifier: Modifier, alignment: Alignment) {
     Box(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = RemoteDimens.keyHeight)
-            .pressable(repeats, pressEffect(RoundedCornerShape(RemoteDimens.rockerCorner)), end.onPress),
-        contentAlignment = Alignment.Center,
+        modifier
+            .pressable(repeats = true, pressEffect(RoundedCornerShape(RemoteDimens.rockerCorner)), end.onPress)
+            .padding(horizontal = RemoteDimens.smallGap),
+        contentAlignment = alignment,
     ) {
         Icon(painterResource(end.icon), stringResource(end.label))
     }
@@ -233,9 +242,8 @@ private fun KeysPreview() = RemoteTheme {
 @Composable
 private fun RockerPreview() = RemoteTheme {
     Rocker(
-        RockerEnd(R.drawable.ic_up, R.string.key_channel_up) { true },
-        RockerEnd(R.drawable.ic_down, R.string.key_channel_down) { true },
-        repeats = false,
-        Modifier.widthIn(max = RemoteDimens.rockerWidth),
-    ) { Text(stringResource(R.string.channel), style = MaterialTheme.typography.labelMedium) }
+        RockerEnd(R.drawable.ic_add, R.string.key_volume_up) { true },
+        RockerEnd(R.drawable.ic_remove, R.string.key_volume_down) { true },
+        Modifier.widthIn(max = RemoteDimens.menuWidth),
+    ) { Text("39", style = MaterialTheme.typography.labelLarge) }
 }

@@ -19,9 +19,10 @@ class ScreensTest {
     }
 
     @Test
-    fun `the first time goes through welcome, choosing and the code to the remote`() {
+    fun `the first time goes from choosing through the code to the remote, after the permission`() {
         val new = RemoteState(saved = Saved())
-        assertEquals(Screen.WELCOME, new.screen())
+        assertEquals(Screen.WELCOME, new.screen(isAllowed = false))
+        assertEquals(Screen.CHOOSE_TV, new.screen())
         assertEquals(Screen.CHOOSE_TV, new.copy(isChoosingTv = true).screen())
         assertEquals(Screen.CHOOSE_TV, new.copy(isChoosingTv = true, pairingWith = pairing).screen())
         assertEquals(Screen.ENTER_CODE, new.copy(isChoosingTv = true, pairingWith = pairing, awaitingCode = true).screen())

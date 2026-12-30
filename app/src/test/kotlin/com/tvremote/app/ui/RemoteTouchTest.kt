@@ -9,7 +9,6 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -57,8 +56,7 @@ class RemoteTouchTest {
         }
     }
 
-    private fun key(label: String): SemanticsNodeInteraction =
-        if (label == "OK") rule.onNodeWithText(label) else rule.onNodeWithContentDescription(label)
+    private fun key(label: String): SemanticsNodeInteraction = rule.onNodeWithContentDescription(label)
 
     private fun SemanticsNodeInteraction.hold(millis: Long) {
         performTouchInput { down(center) }
@@ -88,14 +86,12 @@ class RemoteTouchTest {
         "Mute" to KeyEvent.KEYCODE_VOLUME_MUTE,
         "Volume down" to KeyEvent.KEYCODE_VOLUME_DOWN,
         "Volume up" to KeyEvent.KEYCODE_VOLUME_UP,
-        "Channel up" to KeyEvent.KEYCODE_CHANNEL_UP,
-        "Channel down" to KeyEvent.KEYCODE_CHANNEL_DOWN,
         "Rewind" to KeyEvent.KEYCODE_MEDIA_REWIND,
         "Play or pause" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
         "Fast forward" to KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
     )
 
-    private fun tapEveryKey() {
+    private fun tapEveryKey(keys: Map<String, Int> = this.keys) {
         keys.keys.forEach { label ->
             key(label).also { if (label != "Power") it.performScrollTo() }.performClick()
         }
@@ -107,6 +103,18 @@ class RemoteTouchTest {
     fun `every key sends its code once per tap`() {
         showRemote()
         tapEveryKey()
+    }
+
+    @Test
+    fun `every key around the touchpad sends its code, also on top of the volume level`() {
+        padMode = PadMode.SWIPE
+        showRemote()
+        tapEveryKey(keys - listOf("Up", "Down", "Left", "Right", "OK"))
+        presses.clear()
+        key("Volume up").performTouchInput { click(centerLeft + Offset(2f, 0f)) }
+        key("Volume down").performTouchInput { click(centerRight - Offset(2f, 0f)) }
+        rule.waitForIdle()
+        assertEquals(listOf(Press(KeyEvent.KEYCODE_VOLUME_UP), Press(KeyEvent.KEYCODE_VOLUME_DOWN)), presses)
     }
 
     @Test
@@ -132,7 +140,14 @@ class RemoteTouchTest {
     @Test
     fun `holding an arrow or volume repeats until the finger lifts`() {
         showRemote()
-        for (label in listOf("Up", "Down", "Left", "Right", "Volume up", "Volume down")) {
+        assertRepeats("Up", "Down", "Left", "Right", "Volume up", "Volume down")
+        padMode = PadMode.SWIPE
+        rule.waitForIdle()
+        assertRepeats("Volume up", "Volume down")
+    }
+
+    private fun assertRepeats(vararg labels: String) {
+        for (label in labels) {
             presses.clear()
             key(label).hold(1_500)
             assertTrue(presses.size in 7..12, "$label was sent ${presses.size} times")

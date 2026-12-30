@@ -12,6 +12,7 @@ import com.tvremote.androidtv.AtvPairing
 import com.tvremote.androidtv.AtvSession
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.DiscoveredTv
+import com.tvremote.androidtv.KeyAction
 import com.tvremote.androidtv.Phase
 import com.tvremote.androidtv.SavedTv
 import com.tvremote.androidtv.TvConnection
@@ -60,8 +61,7 @@ internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
     state.saved == null -> null
     !isAllowed -> Screen.WELCOME
     state.awaitingCode -> Screen.ENTER_CODE
-    state.isChoosingTv -> Screen.CHOOSE_TV
-    state.saved.tvs.isEmpty() -> Screen.WELCOME
+    state.isChoosingTv || state.saved.tvs.isEmpty() -> Screen.CHOOSE_TV
     else -> Screen.REMOTE
 }
 
@@ -162,6 +162,11 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
             previous?.cancelAndJoin()
             keepConnected(tv)
         }
+    }
+
+    /** Until the user connects again, or leaves the app and comes back. */
+    fun disconnect() {
+        connecting?.cancel()
     }
 
     private suspend fun keepConnected(tv: SavedTv) {
@@ -302,6 +307,10 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
 
     /** Each of these is false when the TV did not get the command. */
     fun key(keyCode: Int): Boolean = send("key") { sendKey(keyCode) }
+
+    /** Every hold has to be ended, or the key stays down on the TV. */
+    fun hold(keyCode: Int, isHeld: Boolean): Boolean =
+        send("hold") { sendKey(keyCode, if (isHeld) KeyAction.HOLD_START else KeyAction.HOLD_END) }
 
     fun type(text: String): Boolean = send("text") { sendText(text) }
 

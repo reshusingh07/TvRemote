@@ -13,17 +13,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.tvremote.androidtv.Phase
 import com.tvremote.app.RemoteState
 import com.tvremote.app.RemoteViewModel
 import com.tvremote.app.Saved
 import com.tvremote.app.Screen
 import com.tvremote.app.screenFor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val LONG_SEARCH_MILLIS = 8_000L
 
@@ -41,16 +44,13 @@ internal fun RemoteApp(
     when (screenFor(state, isAllowed)) {
         null -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
         Screen.WELCOME -> WelcomeScreen(
-            asksPermission = !isAllowed,
             isDenied = isDenied,
-            onFindTv = {
-                if (state.current == null) viewModel.chooseTv()
-                if (!isAllowed) onAskPermission()
-            },
+            onFindTv = onAskPermission,
             onOpenSettings = onOpenSettings,
         )
         Screen.CHOOSE_TV -> {
-            BackHandler(onBack = viewModel::stopChoosing)
+            val hasRemote = state.current != null
+            BackHandler(enabled = hasRemote || state.pairingWith != null, onBack = viewModel::stopChoosing)
             var hasSearchedLong by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
                 delay(LONG_SEARCH_MILLIS)
@@ -63,7 +63,7 @@ internal fun RemoteApp(
                 hasSearchedLong = hasSearchedLong,
                 onChoose = viewModel::choose,
                 onConnectAddress = viewModel::connectTo,
-                onCancel = viewModel::stopChoosing,
+                onCancel = if (hasRemote) viewModel::stopChoosing else null,
             )
         }
         Screen.ENTER_CODE -> {
@@ -107,19 +107,33 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel)
         isPairing = state.pairingWith != null,
         actions = RemoteActions(
             onKey = onKey,
+            onHold = { code, isHeld ->
+                viewModel.hold(code, isHeld).also {
+                    if (isHeld) haptics.performHapticFeedback(if (it) HapticFeedbackType.LongPress else HapticFeedbackType.Reject)
+                }
+            },
             onPadMode = { viewModel.useSwipePad(it == PadMode.SWIPE) },
             onShortcut = { felt(viewModel.open(it.link)) },
             onEditShortcuts = { sheet = Sheet.SHORTCUTS },
             onSwitchTv = { sheet = Sheet.TVS },
             onKeyboard = { sheet = Sheet.KEYBOARD },
             onRetry = { state.current?.let(viewModel::connect) },
+            onDisconnect = viewModel::disconnect,
             onPairAgain = viewModel::pairAgain,
         ),
     )
     sheet?.let { open ->
+        val sheetState = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+        val scope = rememberCoroutineScope()
+        fun close(andThen: () -> Unit = {}) {
+            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                sheet = null
+                andThen()
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = { sheet = null },
-            sheetState = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+            sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             when (open) {
@@ -129,15 +143,16 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel)
                     currentKey = state.current?.key,
                     connection = state.connection,
                     onChoose = {
-                        sheet = null
-                        if (it.key != state.current?.key) viewModel.connect(it)
+                        close()
+                        if (it.key != state.current?.key || state.connection.phase == Phase.IDLE) viewModel.connect(it)
+                    },
+                    onDisconnect = {
+                        close()
+                        viewModel.disconnect()
                     },
                     onRename = { renaming = it.key },
                     onForget = { forgetting = it.key },
-                    onAdd = {
-                        sheet = null
-                        viewModel.chooseTv()
-                    },
+                    onAdd = { close(viewModel::chooseTv) },
                 )
                 Sheet.SHORTCUTS -> ShortcutsSheet(saved.shortcuts, viewModel::editShortcuts)
             }

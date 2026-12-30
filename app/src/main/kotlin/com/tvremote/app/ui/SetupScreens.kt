@@ -1,91 +1,146 @@
 package com.tvremote.app.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.keyframes
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import com.tvremote.androidtv.DiscoveredTv
-import com.tvremote.androidtv.PAIRING_CODE_LENGTH
 import com.tvremote.app.R
-import kotlinx.coroutines.flow.filter
 
+private const val LINK_DOTS = 3
+private const val SETUP_BUTTON_WIDTH = 0.8f
+private const val SELECT_MILLIS = 200
+private const val CONNECTED_TINT = 0.35f
+private const val ROW_PRESSED_SCALE = 0.98f
+
+/** Only shows while Android does not allow finding devices. */
 @Composable
-internal fun WelcomeScreen(asksPermission: Boolean, isDenied: Boolean, onFindTv: () -> Unit, onOpenSettings: () -> Unit) {
-    ScreenColumn {
-        SearchRings(isSearching = false, Modifier.padding(vertical = RemoteDimens.largeGap))
-        Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineMedium)
-        Text(stringResource(R.string.welcome_body), style = MaterialTheme.typography.bodyLarge)
-        if (asksPermission) {
-            Text(
-                stringResource(if (isDenied) R.string.welcome_denied else R.string.welcome_permission),
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (isDenied) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+internal fun WelcomeScreen(isDenied: Boolean, onFindTv: () -> Unit, onOpenSettings: () -> Unit) {
+    ScreenSurface { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
+            Column(verticalArrangement = Arrangement.spacedBy(RemoteDimens.gap)) {
+                PhoneToTv(Modifier.padding(vertical = RemoteDimens.pictureSpace))
+                Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineSmall)
+                PairOnceLine()
+            }
+            Column(Modifier.padding(vertical = RemoteDimens.padGap), verticalArrangement = Arrangement.spacedBy(RemoteDimens.gap)) {
+                Text(
+                    stringResource(if (isDenied) R.string.welcome_denied else R.string.welcome_permission),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isDenied) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SetupButton(
+                    stringResource(if (isDenied) R.string.action_open_settings else R.string.action_find_tv),
+                    if (isDenied) onOpenSettings else onFindTv,
+                )
+            }
         }
-        WideButton(
-            stringResource(if (isDenied) R.string.action_open_settings else R.string.action_find_tv),
-            if (isDenied) onOpenSettings else onFindTv,
-            Modifier.padding(top = RemoteDimens.gap),
-        )
     }
 }
 
 @Composable
-internal fun WideButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, isEnabled: Boolean = true) {
+internal fun PairOnceLine() {
+    Row(
+        Modifier.heightIn(min = RemoteDimens.messageHeight),
+        horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_bolt), contentDescription = null, Modifier.size(RemoteDimens.messageIcon), MaterialTheme.colorScheme.primary)
+        Text(stringResource(R.string.pair_once), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+internal fun BackKey(onBack: () -> Unit) {
+    IconButton(onBack, Modifier.offset(x = -RemoteDimens.gap)) {
+        Icon(painterResource(R.drawable.ic_back), stringResource(R.string.action_go_back))
+    }
+}
+
+@Composable
+private fun PhoneToTv(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PictureCircle(R.drawable.ic_smartphone, colors.surfaceContainer, colors.onSurface)
+        repeat(LINK_DOTS) { Box(Modifier.size(RemoteDimens.linkDot).background(colors.primary, CircleShape)) }
+        PictureCircle(R.drawable.ic_tv_filled, colors.primary, colors.onPrimary)
+    }
+}
+
+@Composable
+private fun PictureCircle(@DrawableRes icon: Int, color: Color, tint: Color) {
+    Box(Modifier.size(RemoteDimens.ringCore).background(color, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(RemoteDimens.playIcon), tint)
+    }
+}
+
+@Composable
+internal fun WideButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isEnabled: Boolean = true,
+    minHeight: Dp = RemoteDimens.keyHeight,
+) {
     Button(
         onClick,
-        modifier.fillMaxWidth().heightIn(min = RemoteDimens.keyHeight),
+        modifier.fillMaxWidth().heightIn(min = minHeight),
         enabled = isEnabled,
         shape = RoundedCornerShape(RemoteDimens.keyCorner),
     ) {
         Text(text, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun SetupButton(text: String, onClick: () -> Unit, isEnabled: Boolean = true) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        WideButton(text, onClick, Modifier.fillMaxWidth(SETUP_BUTTON_WIDTH), isEnabled, RemoteDimens.setupButtonHeight)
     }
 }
 
@@ -102,6 +157,7 @@ internal fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifi
     }
 }
 
+/** [onCancel] is null when there is no remote to go back to yet. */
 @Composable
 internal fun ChooseTvScreen(
     tvs: List<DiscoveredTv>,
@@ -110,166 +166,91 @@ internal fun ChooseTvScreen(
     hasSearchedLong: Boolean,
     onChoose: (DiscoveredTv) -> Unit,
     onConnectAddress: (String) -> Unit,
-    onCancel: () -> Unit,
+    onCancel: (() -> Unit)?,
 ) {
-    var address by rememberSaveable { mutableStateOf("") }
-    var wantsAddress by rememberSaveable { mutableStateOf(false) }
+    var wantsHelp by rememberSaveable { mutableStateOf(false) }
     val isEmpty = tvs.isEmpty() && hasSearchedLong
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val body = MaterialTheme.typography.bodyMedium
     ScreenColumn {
-        Text(
-            stringResource(if (isEmpty) R.string.choose_none_title else R.string.choose_title),
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Text(
-            stringResource(if (isEmpty) R.string.choose_none_body else R.string.choose_searching),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (hasFailed) Text(stringResource(R.string.choose_failed), color = MaterialTheme.colorScheme.error)
+        if (onCancel != null) BackKey(onCancel) else Spacer(Modifier.height(RemoteDimens.largeGap))
+        Text(stringResource(if (isEmpty) R.string.choose_none_title else R.string.choose_title), style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(if (isEmpty) R.string.choose_help else R.string.choose_body), color = muted, style = body)
+        if (hasFailed) Text(stringResource(R.string.choose_failed), color = MaterialTheme.colorScheme.error, style = body)
         if (tvs.isEmpty()) SearchRings(isSearching = true, Modifier.padding(vertical = RemoteDimens.gap))
         tvs.forEach { tv ->
-            val detail = if (tv == pairingWith) stringResource(R.string.choose_asking) else tv.host
+            val hint = tapHint(tv.host, hasTwin = tvs.count { it.name == tv.name } > 1)
+            val detail = if (tv == pairingWith) stringResource(R.string.choose_asking) else hint
             TvRow(tv.name, detail, onClick = { onChoose(tv) })
         }
-        if (wantsAddress || isEmpty) {
-            Text(
-                stringResource(R.string.choose_address_title),
-                Modifier.padding(top = RemoteDimens.gap),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(stringResource(R.string.choose_address_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(
-                address,
-                { address = it },
-                Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.choose_address_label)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            )
-            WideButton(stringResource(R.string.action_connect), { onConnectAddress(address) }, isEnabled = address.isNotBlank() && pairingWith == null)
+        if (!isEmpty) PairOnceLine()
+        if (wantsHelp || isEmpty) {
+            if (!isEmpty) Text(stringResource(R.string.choose_help), color = muted, style = body)
+            AddressForm(isEnabled = pairingWith == null, onConnectAddress)
         } else {
-            SecondaryButton(stringResource(R.string.choose_address_action), { wantsAddress = true })
+            TextButton(
+                { wantsHelp = true },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                contentPadding = RemoteDimens.flushButton,
+            ) { Text(stringResource(R.string.action_tv_missing)) }
         }
-        TextButton(onCancel, Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_cancel)) }
     }
 }
 
+@Composable
+private fun AddressForm(isEnabled: Boolean, onConnect: (String) -> Unit) {
+    var address by rememberSaveable { mutableStateOf("") }
+    OutlinedTextField(
+        address,
+        { address = it },
+        Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.choose_address_label)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+    )
+    SetupButton(stringResource(R.string.action_connect), { onConnect(address) }, isEnabled = isEnabled && address.isNotBlank())
+}
+
+/** [isConnected] marks the TV in use. */
 @Composable
 internal fun TvRow(
     name: String,
     detail: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    isConnected: Boolean = false,
+    color: Color = MaterialTheme.colorScheme.surfaceContainer,
     trailing: @Composable () -> Unit = {},
 ) {
-    Surface(
-        onClick,
-        modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(RemoteDimens.rowCorner),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(RemoteDimens.rowCorner)
+    val tint = colors.primaryContainer.copy(alpha = CONNECTED_TINT).compositeOver(color)
+    val background by animateColorAsState(if (isConnected) tint else color, tween(SELECT_MILLIS), label = "row")
+    val iconTint by animateColorAsState(if (isConnected) colors.primary else colors.onSurfaceVariant, tween(SELECT_MILLIS), label = "icon")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(null, pressEffect(shape, pressedScale = ROW_PRESSED_SCALE), role = Role.Button, onClick = onClick)
+            .background(background, shape)
+            .heightIn(min = RemoteDimens.rowHeight)
+            .padding(start = RemoteDimens.padGap, end = RemoteDimens.tinyGap),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap),
     ) {
-        Row(
-            Modifier.heightIn(min = RemoteDimens.rowHeight).padding(horizontal = RemoteDimens.screenPadding, vertical = RemoteDimens.gap),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap),
-        ) {
-            Icon(painterResource(R.drawable.ic_tv), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.titleMedium)
-                Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(painterResource(R.drawable.ic_tv_filled), contentDescription = null, Modifier.size(RemoteDimens.pillIcon), iconTint)
+        Column(Modifier.weight(1f).padding(vertical = RemoteDimens.smallGap)) {
+            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RemoteDimens.linkDot)) {
+                if (isConnected) Box(Modifier.size(RemoteDimens.linkDot).background(colors.primary, CircleShape))
+                Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
-            trailing()
         }
+        trailing()
     }
 }
 
-/** The TV shows 0-9 and A-F, so anything else is a slip. */
-internal fun cleanCode(typed: String) = typed.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(PAIRING_CODE_LENGTH)
-
-private val shakes = keyframes {
-    durationMillis = 250
-    -1f at 50
-    1f at 125
-    -0.5f at 190
-}
-
-/** Sends by itself once the code is complete. */
+/** The address only helps to tell two TVs with the same name apart. */
 @Composable
-internal fun EnterCodeScreen(
-    tvName: String,
-    wrongCodes: Int,
-    onCode: (String) -> Unit,
-    onCancel: () -> Unit,
-    code: TextFieldState = rememberTextFieldState(),
-) {
-    val focus = remember { FocusRequester() }
-    val isWrong = wrongCodes > 0
-    val shake = remember { Animatable(0f) }
-    LaunchedEffect(wrongCodes) { if (isWrong) shake.animateTo(0f, shakes) }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(code) {
-        snapshotFlow { code.text.toString() }.filter { it.length == PAIRING_CODE_LENGTH }.collect(onCode)
-    }
-    ScreenColumn {
-        Text(stringResource(R.string.code_title, tvName), style = MaterialTheme.typography.headlineMedium)
-        Text(stringResource(R.string.code_body), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val label = stringResource(R.string.code_label)
-        BasicTextField(
-            state = code,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = RemoteDimens.gap)
-                .graphicsLayer { translationX = shake.value * RemoteDimens.shake.toPx() }
-                .focusRequester(focus)
-                .semantics { contentDescription = label },
-            inputTransformation = {
-                val clean = cleanCode(asCharSequence().toString())
-                if (clean != asCharSequence().toString()) replace(0, length, clean)
-            },
-            lineLimits = TextFieldLineLimits.SingleLine,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Characters,
-                autoCorrectEnabled = false,
-                keyboardType = KeyboardType.Ascii,
-            ),
-            decorator = { field ->
-                Box {
-                    Box(Modifier.matchParentSize().alpha(0f)) { field() }
-                    Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
-                        repeat(PAIRING_CODE_LENGTH) {
-                            CodeCell(code.text.getOrNull(it), isNext = it == code.text.length, isWrong, Modifier.weight(1f))
-                        }
-                    }
-                }
-            },
-        )
-        if (isWrong) {
-            Text(
-                stringResource(R.string.code_wrong),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        TextButton(onCancel, Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_cancel)) }
-    }
-}
-
-@Composable
-private fun CodeCell(character: Char?, isNext: Boolean, isWrong: Boolean, modifier: Modifier = Modifier) {
-    val color = when {
-        isWrong -> MaterialTheme.colorScheme.error
-        isNext -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.outline
-    }
-    Box(
-        modifier
-            .heightIn(min = RemoteDimens.codeCellHeight)
-            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(RemoteDimens.codeCellCorner))
-            .border(RemoteDimens.codeCellBorder, color, RoundedCornerShape(RemoteDimens.codeCellCorner)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(character?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall)
-    }
-}
+internal fun tapHint(host: String, hasTwin: Boolean) = if (hasTwin) host else stringResource(R.string.choose_tap)
 
 private val previewTvs = listOf(DiscoveredTv("Living Room", "192.168.1.20", null), DiscoveredTv("Bedroom", "192.168.1.21", null))
 
@@ -280,11 +261,11 @@ private fun ChooseTvPreview(tvs: List<DiscoveredTv>, pairingWith: DiscoveredTv? 
 
 @Preview
 @Composable
-private fun WelcomePreview() = RemoteTheme { WelcomeScreen(asksPermission = true, isDenied = false, onFindTv = {}, onOpenSettings = {}) }
+private fun WelcomePreview() = RemoteTheme { WelcomeScreen(isDenied = false, onFindTv = {}, onOpenSettings = {}) }
 
 @Preview
 @Composable
-private fun WelcomeDeniedPreview() = RemoteTheme { WelcomeScreen(asksPermission = true, isDenied = true, onFindTv = {}, onOpenSettings = {}) }
+private fun WelcomeDeniedPreview() = RemoteTheme { WelcomeScreen(isDenied = true, onFindTv = {}, onOpenSettings = {}) }
 
 @Preview
 @Composable
@@ -297,11 +278,3 @@ private fun ChooseTvNonePreview() = ChooseTvPreview(emptyList())
 @Preview
 @Composable
 private fun ChooseTvFailedPreview() = ChooseTvPreview(previewTvs, hasFailed = true)
-
-@Preview
-@Composable
-private fun EnterCodePreview() = RemoteTheme { EnterCodeScreen("Living Room", wrongCodes = 0, onCode = {}, onCancel = {}, TextFieldState("89C")) }
-
-@Preview
-@Composable
-private fun EnterCodeWrongPreview() = RemoteTheme { EnterCodeScreen("Living Room", wrongCodes = 1, onCode = {}, onCancel = {}, TextFieldState("89C853")) }

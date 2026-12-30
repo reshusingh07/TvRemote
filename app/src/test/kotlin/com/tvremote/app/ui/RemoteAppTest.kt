@@ -4,7 +4,10 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -59,17 +62,16 @@ class RemoteAppTest {
     @Test
     fun `each state shows its screen`() {
         showApp(noTvs)
-        assertShows("Find my TV")
-        state = noTvs.copy(isChoosingTv = true, nearby = listOf(nearby))
-        assertShows("Choose your TV")
+        assertShows("Connect your TV")
+        state = noTvs.copy(nearby = listOf(nearby))
         assertShows("Bedroom")
         state = state.copy(pairingWith = nearby)
         assertShows("Asking it to show a code…")
         state = state.copy(awaitingCode = true)
-        assertShows("Enter the code on Bedroom")
+        assertShows("Type the 6 characters shown on Bedroom.")
         state = paired
         assertShows("Living Room")
-        assertShows("Connected")
+        rule.onNode(hasStateDescription("Connected")).assertExists()
     }
 
     @Test
@@ -91,12 +93,28 @@ class RemoteAppTest {
     }
 
     @Test
-    fun `welcome asks for the permission and goes on to the search`() {
+    fun `welcome asks for the permission`() {
         showApp(noTvs, isAllowed = false)
         rule.onNodeWithText("Find my TV").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(1, asked)
-        assertEquals(true, viewModel.state.value.isChoosingTv)
+    }
+
+    @Test
+    fun `there is only a way back when there is a remote to go back to`() {
+        showApp(noTvs)
+        rule.onNodeWithContentDescription("Go back").assertDoesNotExist()
+        state = paired.copy(isChoosingTv = true)
+        rule.onNodeWithContentDescription("Go back").assertExists()
+    }
+
+    @Test
+    fun `TVs with the same name are told apart by their address`() {
+        showApp(noTvs.copy(isChoosingTv = true, nearby = listOf(nearby, nearby.copy(name = "R3G", host = "10.0.0.3"))))
+        rule.onNodeWithText("10.0.0.2").assertDoesNotExist()
+        state = state.copy(nearby = listOf(nearby, nearby.copy(host = "10.0.0.3")))
+        assertShows("10.0.0.2")
+        assertShows("10.0.0.3")
     }
 
     @Test
@@ -109,7 +127,7 @@ class RemoteAppTest {
     @Test
     fun `the address can be typed after a long search without results`() {
         showApp(noTvs.copy(isChoosingTv = true))
-        assertShows("Searching on this Wi-Fi…")
+        assertShows("Connect your TV")
         rule.onNodeWithText("IP address").assertDoesNotExist()
         rule.mainClock.advanceTimeBy(9_000)
         rule.waitForIdle()
@@ -121,7 +139,7 @@ class RemoteAppTest {
     fun `the address can also be typed when only another TV is found`() {
         showApp(noTvs.copy(isChoosingTv = true, nearby = listOf(nearby)))
         rule.onNodeWithText("IP address").assertDoesNotExist()
-        rule.onNodeWithText("Enter an IP address").performClick()
+        rule.onNodeWithText("My TV isn’t here").performScrollTo().performClick()
         assertShows("IP address")
         assertShows("Bedroom")
     }
@@ -130,7 +148,7 @@ class RemoteAppTest {
     fun `the identity warning leads to the other TVs`() {
         showApp(paired.copy(connection = ConnectionState(Phase.IDENTITY_CHANGED)))
         rule.onNodeWithText("Choose another TV").performClick()
-        assertShows("Your TVs")
+        assertShows("Select a device")
     }
 
     @Test
@@ -145,7 +163,27 @@ class RemoteAppTest {
             rule.onNodeWithText(title).assertDoesNotExist()
         }
         rule.onNodeWithText("Living Room").performClick()
-        assertShows("Your TVs")
+        assertShows("Select a device")
         assertShows("Add a TV")
+    }
+
+    @Test
+    fun `the menu also leads to the other TVs`() {
+        showApp(paired)
+        tapIcon("More options")
+        rule.onNodeWithText("Select device").performClick()
+        assertShows("Select a device")
+        assertShows("Add a TV")
+    }
+
+    @Test
+    fun `choosing the TV in use only closes its panel`() {
+        showApp(paired)
+        rule.onNodeWithText("Living Room").performClick()
+        assertShows("Select a device")
+        rule.onAllNodesWithText("Living Room").onLast().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Select a device").assertDoesNotExist()
+        rule.onNode(hasStateDescription("Connected")).assertExists()
     }
 }

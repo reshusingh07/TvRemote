@@ -1,6 +1,7 @@
 package com.tvremote.app.ui
 
 import android.view.KeyEvent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -40,6 +43,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
@@ -62,7 +66,7 @@ private fun SheetColumn(title: String, content: @Composable ColumnScope.() -> Un
             .padding(bottom = RemoteDimens.largeGap),
         verticalArrangement = Arrangement.spacedBy(RemoteDimens.gap),
     ) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
+        Text(title, style = MaterialTheme.typography.sheetTitle)
         content()
     }
 }
@@ -104,18 +108,68 @@ internal fun TvsSheet(
     currentKey: String?,
     connection: ConnectionState,
     onChoose: (SavedTv) -> Unit,
+    onDisconnect: () -> Unit,
     onRename: (SavedTv) -> Unit,
     onForget: (SavedTv) -> Unit,
     onAdd: () -> Unit,
 ) {
     SheetColumn(stringResource(R.string.tvs_title)) {
-        tvs.forEach { tv ->
-            TvRow(tv.title, if (tv.key == currentKey) statusText(connection) else tv.host, onClick = { onChoose(tv) }) {
-                IconButton({ onRename(tv) }) { Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.action_rename_tv, tv.title)) }
-                IconButton({ onForget(tv) }) { Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.action_forget_tv, tv.title)) }
+        Column(verticalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
+            tvs.forEach { tv ->
+                val status = if (tv.key == currentKey) statusText(connection) else null
+                TvRow(
+                    tv.title,
+                    status ?: tapHint(tv.host, hasTwin = tvs.count { it.title == tv.title } > 1),
+                    onClick = { onChoose(tv) },
+                    isConnected = status != null && connection.isListening,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    TvOptions(
+                        tv.title,
+                        onRename = { onRename(tv) },
+                        onDisconnect = onDisconnect.takeIf { status != null && connection.phase != Phase.IDLE },
+                        onForget = { onForget(tv) },
+                    )
+                }
             }
+            AddRow(stringResource(R.string.action_add_tv), onAdd)
         }
-        SecondaryButton(stringResource(R.string.action_add_tv), onAdd)
+    }
+}
+
+@Composable
+private fun TvOptions(tvName: String, onRename: () -> Unit, onDisconnect: (() -> Unit)?, onForget: () -> Unit) {
+    var isOpen by remember { mutableStateOf(false) }
+    fun closing(action: () -> Unit) = {
+        isOpen = false
+        action()
+    }
+    Box {
+        IconButton({ isOpen = true }) {
+            Icon(painterResource(R.drawable.ic_more), stringResource(R.string.action_tv_options, tvName), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        RemoteMenu(isOpen, { isOpen = false }, MaterialTheme.colorScheme.surfaceContainerHigh) {
+            MenuRow(R.drawable.ic_edit, R.string.action_rename, closing(onRename))
+            if (onDisconnect != null) MenuRow(R.drawable.ic_tv_off, R.string.action_disconnect, closing(onDisconnect))
+            MenuRow(R.drawable.ic_delete, R.string.action_forget, closing(onForget))
+        }
+    }
+}
+
+@Composable
+private fun AddRow(text: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(RemoteDimens.rowCorner)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(null, pressEffect(shape), role = Role.Button, onClick = onClick)
+            .heightIn(min = RemoteDimens.touchTarget)
+            .padding(horizontal = RemoteDimens.padGap),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap),
+    ) {
+        Icon(painterResource(R.drawable.ic_add), contentDescription = null, Modifier.size(RemoteDimens.pillIcon), MaterialTheme.colorScheme.primary)
+        Text(text, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -234,7 +288,7 @@ private fun KeyboardSheetPreview() = SheetPreview { KeyboardSheet(onSend = { tru
 @Composable
 private fun TvsSheetPreview() = SheetPreview {
     val tvs = listOf(previewTv, SavedTv("b", "Bedroom", "192.168.1.21"))
-    TvsSheet(tvs, previewTv.key, ConnectionState(Phase.CONNECTED), {}, {}, {}, {})
+    TvsSheet(tvs, previewTv.key, ConnectionState(Phase.CONNECTED), {}, {}, {}, {}, {})
 }
 
 @Preview

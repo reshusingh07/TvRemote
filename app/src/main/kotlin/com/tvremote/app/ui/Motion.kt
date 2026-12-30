@@ -56,10 +56,16 @@ private val CoroutineContext.isStill get() = this[MotionDurationScale]?.scaleFac
 
 /**
  * Lights up and shrinks what is pressed. Only the drawing shrinks: with a smaller touch area, a press near the edge
- * would cancel itself.
+ * would cancel itself. Focus always lights up, for people who use a keyboard.
  */
-internal data class PressEffect(private val shape: Shape, private val light: Color, private val pressedScale: Float) : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode = PressNode(interactionSource, shape, light, pressedScale)
+internal data class PressEffect(
+    private val shape: Shape,
+    private val light: Color,
+    private val pressedScale: Float,
+    private val lightsPress: Boolean,
+) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        PressNode(interactionSource, shape, light, pressedScale, lightsPress)
 }
 
 private class PressNode(
@@ -67,6 +73,7 @@ private class PressNode(
     private val shape: Shape,
     private val light: Color,
     private val pressedScale: Float,
+    private val lightsPress: Boolean,
 ) : Modifier.Node(), DrawModifierNode {
     private val pressed = Animatable(0f)
     private var isFocused by mutableStateOf(false)
@@ -96,7 +103,11 @@ private class PressNode(
         val amount = pressed.value
         scale(if (coroutineScope.coroutineContext.isStill) 1f else 1f - (1f - pressedScale) * amount) {
             this@draw.drawContent()
-            val glow = if (isFocused) 1f else amount.coerceIn(0f, 1f)
+            val glow = when {
+                isFocused -> 1f
+                lightsPress -> amount.coerceIn(0f, 1f)
+                else -> 0f
+            }
             if (glow > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), light, alpha = glow)
         }
     }
