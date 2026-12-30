@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.wire)
 }
 
 android {
@@ -23,6 +24,10 @@ android {
     }
 }
 
+wire {
+    kotlin {}
+}
+
 dependencies {
     implementation(project(":tv-androidtv"))
     implementation(libs.kotlinx.coroutines.android)
@@ -33,7 +38,10 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.datastore)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.wire.runtime)
     debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.kotlin.test.junit)
 }

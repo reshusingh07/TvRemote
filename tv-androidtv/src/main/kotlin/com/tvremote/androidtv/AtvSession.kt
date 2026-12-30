@@ -13,7 +13,9 @@ import com.tvremote.androidtv.proto.RemotePingResponse
 import com.tvremote.androidtv.proto.RemoteSetActive
 import java.io.IOException
 import java.net.Socket
-import javax.net.ssl.SSLException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
@@ -49,7 +51,10 @@ class AtvSession(
     private val identity: ClientIdentity,
     private val tvKey: String,
     private val port: Int = REMOTE_PORT,
+    /** For debugging only: messages can contain text from the TV's input fields. */
     private val onMessage: (String) -> Unit = {},
+    /** The TV pings every 5 seconds, so this much silence means it is gone. */
+    private val silenceLimit: Duration = 16.seconds,
 ) {
     private val _status = MutableStateFlow(AtvStatus())
     val status: StateFlow<AtvStatus> = _status.asStateFlow()
@@ -57,6 +62,16 @@ class AtvSession(
     @Volatile
     private var outbox: Channel<RemoteMessage>? = null
     private val textField = TextFieldCounters()
+
+    @Volatile
+    private var lastHeardAt: Long? = null
+
+    /** Null before the first message. The TV pings every 5 seconds, so more than that hints at a lost connection. */
+    val silence: Duration? get() = lastHeardAt?.let { (System.nanoTime() - it).nanoseconds }
+
+    @Volatile
+    var pings = 0
+        private set
 
     /** Connects and serves the connection until it is lost, then throws. Cancel to disconnect. */
     suspend fun run(): Nothing = coroutineScope {
@@ -73,7 +88,7 @@ class AtvSession(
         try {
             withContext(Dispatchers.IO) {
                 val tls = plain.startTls(address, port, identity, tvKey).also { socket = it }
-                tls.soTimeout = SILENCE_TIMEOUT_MS
+                tls.soTimeout = silenceLimit.inWholeMilliseconds.toInt()
                 tls.startHandshake()
 
                 val queue = Channel<RemoteMessage>(Channel.BUFFERED)
@@ -82,7 +97,8 @@ class AtvSession(
                 }
                 while (true) {
                     val message = tls.inputStream.readMessage(RemoteMessage.ADAPTER)
-                    if (message.remote_ping_request == null) onMessage(message.toString())
+                    lastHeardAt = System.nanoTime()
+                    if (message.remote_ping_request == null) onMessage(message.toString()) else pings++
                     handle(message)?.let { queue.send(it) }
                     if (message.remote_start != null) {
                         outbox = queue
@@ -95,7 +111,7 @@ class AtvSession(
             currentCoroutineContext().ensureActive()
             throw when {
                 e.causedByWrongKey() -> AtvException.IdentityChanged(e)
-                e is SSLException && !_status.value.ready -> AtvException.NotPaired(e)
+                e.isRefusalByTv() -> AtvException.NotPaired(e)
                 else -> e
             }
         } finally {
@@ -123,7 +139,8 @@ class AtvSession(
 
     /** The TV does not confirm that anything opened. */
     fun openLink(link: String): Boolean =
-        send(RemoteMessage(remote_app_link_launch_request = RemoteAppLinkLaunchRequest(link)))
+        // The TV answers an empty link by dropping the connection.
+        link.isNotBlank() && send(RemoteMessage(remote_app_link_launch_request = RemoteAppLinkLaunchRequest(link)))
 
     private fun send(message: RemoteMessage): Boolean = outbox?.trySend(message)?.isSuccess == true
 
@@ -153,9 +170,6 @@ class AtvSession(
     }
 
     private companion object {
-        // The TV pings every 5 seconds, so this much silence means it is gone.
-        const val SILENCE_TIMEOUT_MS = 16_000
-
         // Ping, keys, text input, power state, volume, app links.
         const val WANTED_FEATURES = 1 or 2 or 4 or 32 or 64 or 512
     }

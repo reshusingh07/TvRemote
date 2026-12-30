@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TV Remote PoC</string>
+
+    <string name="state_searching">Searching for TVs. Turn the TV on and use the same Wi-Fi as this phone.</string>
+    <string name="state_choose_tv">Not connected. Choose a TV below.</string>
+    <string name="state_connecting">Connecting to %1$s…</string>
+    <string name="state_connected">Connected to %1$s</string>
+    <string name="state_asleep">%1$s is asleep. Press Power to wake it.</string>
+    <string name="state_reconnecting">Lost %1$s. Reconnecting…</string>
+    <string name="state_unreachable">Can’t reach %1$s. Check that it is on and on the same Wi-Fi. Still trying.</string>
+    <string name="state_pair_again">%1$s no longer accepts this phone. Pair with it again.</string>
+    <string name="state_identity_changed">%1$s is not the TV you paired with. If you reset or replaced it, pair again.</string>
+    <string name="action_forget">Forget</string>
+    <string name="action_search">Search for more TVs</string>
 </resources>
