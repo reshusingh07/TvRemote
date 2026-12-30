@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package app;
+
+option java_package = "com.tvremote.app.proto";
+
+// Most recently used first.
+message SavedTvList {
+  repeated SavedTvRecord tvs = 1;
+}
+
+message SavedTvRecord {
+  string key = 1;
+  string name = 2;
+  string host = 3;
+}

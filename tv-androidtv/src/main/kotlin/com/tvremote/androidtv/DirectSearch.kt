@@ -28,7 +28,10 @@ private const val MAX_PACKET_BYTES = 9_000
  * Asks the local network for TVs without Android's search service, which can stay silent after a hotspot restart.
  * Reports TV name to address after every round.
  */
-internal suspend fun searchDirectly(onRound: (Map<String, String>) -> Unit): Nothing = withContext(Dispatchers.IO) {
+internal suspend fun searchDirectly(
+    onAnswer: (String) -> Unit,
+    onRound: (Map<String, String>) -> Unit,
+): Nothing = withContext(Dispatchers.IO) {
     val hosts = mutableMapOf<String, String>()
     val missedRounds = mutableMapOf<String, Int>()
     var wait = FIRST_WAIT_MS
@@ -43,6 +46,7 @@ internal suspend fun searchDirectly(onRound: (Map<String, String>) -> Unit): Not
                     hosts[announcement.name] = host
                 }
                 onRound(hosts.toMap())
+                if (!announcement.leaving) onAnswer(announcement.name)
             }
         } catch (e: IOException) {
             delay(wait)

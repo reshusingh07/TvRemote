@@ -16,8 +16,11 @@ import kotlinx.coroutines.launch
 
 data class DiscoveredTv(val name: String, val host: String, val network: Network?)
 
-/** Emits the TVs currently announcing the remote service. Stop collecting to stop searching. */
-fun discoverAndroidTvs(context: Context): Flow<List<DiscoveredTv>> = callbackFlow {
+/**
+ * Emits the TVs currently announcing the remote service. Stop collecting to stop searching.
+ * [onAnswer] gets the name of a TV every time it answers, also when the list stays the same.
+ */
+fun discoverAndroidTvs(context: Context, onAnswer: (String) -> Unit = {}): Flow<List<DiscoveredTv>> = callbackFlow {
     val nsd = context.getSystemService(NsdManager::class.java)
     // Android 12 and older drop mDNS packets without this lock.
     val multicastLock = context.applicationContext.getSystemService(WifiManager::class.java)
@@ -76,7 +79,7 @@ fun discoverAndroidTvs(context: Context): Flow<List<DiscoveredTv>> = callbackFlo
         override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
     }
     nsd.discoverServices("_androidtvremote2._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
-    launch { searchDirectly { answers -> report { answering = answers } } }
+    launch { searchDirectly(onAnswer) { answers -> report { answering = answers } } }
 
     awaitClose {
         // Throws if the search never started.

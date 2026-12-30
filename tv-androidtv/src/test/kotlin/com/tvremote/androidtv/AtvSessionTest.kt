@@ -14,6 +14,7 @@ import com.tvremote.androidtv.proto.RemoteStart
 import com.tvremote.androidtv.proto.RemoteTextFieldStatus
 import java.io.IOException
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLHandshakeException
@@ -26,6 +27,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -124,6 +126,20 @@ class AtvSessionTest {
             val failure = failureOf(session(it))
             assertIs<IOException>(failure)
             assertFalse(failure is AtvException, "$failure")
+        }
+    }
+
+    @Test
+    fun `a TV that goes silent counts as lost`() {
+        FakeTv {
+            greet()
+            recordForever()
+        }.use {
+            val key = TestIdentity.tv.certificate.keyFingerprint()
+            val limit = 300.milliseconds
+            val session = AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, key, it.port, silenceLimit = limit)
+            assertIs<SocketTimeoutException>(failureOf(session))
+            assertTrue(assertNotNull(session.silence) >= limit)
         }
     }
 
