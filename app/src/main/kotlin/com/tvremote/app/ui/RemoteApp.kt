@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
 
 private const val LONG_SEARCH_MILLIS = 8_000L
 
-private enum class Sheet { KEYBOARD, MORE, TVS, SHORTCUTS }
+private enum class Sheet { KEYBOARD, TVS, SHORTCUTS }
 
 @Composable
 internal fun RemoteApp(
@@ -70,7 +70,7 @@ internal fun RemoteApp(
             BackHandler(onBack = viewModel::cancelPairing)
             EnterCodeScreen(
                 tvName = state.pairingWith?.name.orEmpty(),
-                isWrong = state.wrongCodes > 0,
+                wrongCodes = state.wrongCodes,
                 onCode = viewModel::submitCode,
                 onCancel = viewModel::cancelPairing,
             )
@@ -112,7 +112,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel)
             onEditShortcuts = { sheet = Sheet.SHORTCUTS },
             onSwitchTv = { sheet = Sheet.TVS },
             onKeyboard = { sheet = Sheet.KEYBOARD },
-            onMore = { sheet = Sheet.MORE },
+            onRetry = { state.current?.let(viewModel::connect) },
             onPairAgain = viewModel::pairAgain,
         ),
     )
@@ -120,11 +120,10 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel)
         ModalBottomSheet(
             onDismissRequest = { sheet = null },
             sheetState = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             when (open) {
                 Sheet.KEYBOARD -> KeyboardSheet(onSend = { felt(viewModel.type(it)) }, onKey = onKey)
-                Sheet.MORE -> MoreSheet(onKey)
                 Sheet.TVS -> TvsSheet(
                     tvs = saved.tvs,
                     currentKey = state.current?.key,

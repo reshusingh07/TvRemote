@@ -1,5 +1,8 @@
 package com.tvremote.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,9 +19,10 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,10 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,7 +59,7 @@ import kotlinx.coroutines.flow.filter
 @Composable
 internal fun WelcomeScreen(asksPermission: Boolean, isDenied: Boolean, onFindTv: () -> Unit, onOpenSettings: () -> Unit) {
     ScreenColumn {
-        Pad(PadMode.ARROWS, isLit = !isDenied, onPress = { _, _ -> true }, Modifier.clearAndSetSemantics {})
+        SearchRings(isSearching = false, Modifier.padding(vertical = RemoteDimens.largeGap))
         Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineMedium)
         Text(stringResource(R.string.welcome_body), style = MaterialTheme.typography.bodyLarge)
         if (asksPermission) {
@@ -72,7 +79,25 @@ internal fun WelcomeScreen(asksPermission: Boolean, isDenied: Boolean, onFindTv:
 
 @Composable
 internal fun WideButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, isEnabled: Boolean = true) {
-    Button(onClick, modifier.fillMaxWidth().heightIn(min = RemoteDimens.keyHeight), enabled = isEnabled) {
+    Button(
+        onClick,
+        modifier.fillMaxWidth().heightIn(min = RemoteDimens.keyHeight),
+        enabled = isEnabled,
+        shape = RoundedCornerShape(RemoteDimens.keyCorner),
+    ) {
+        Text(text, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+internal fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, isEnabled: Boolean = true) {
+    OutlinedButton(
+        onClick,
+        modifier.fillMaxWidth().heightIn(min = RemoteDimens.keyHeight),
+        enabled = isEnabled,
+        shape = RoundedCornerShape(RemoteDimens.keyCorner),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    ) {
         Text(text, style = MaterialTheme.typography.titleMedium)
     }
 }
@@ -88,19 +113,27 @@ internal fun ChooseTvScreen(
     onCancel: () -> Unit,
 ) {
     var address by rememberSaveable { mutableStateOf("") }
+    var wantsAddress by rememberSaveable { mutableStateOf(false) }
+    val isEmpty = tvs.isEmpty() && hasSearchedLong
     ScreenColumn {
-        Text(stringResource(R.string.choose_title), style = MaterialTheme.typography.headlineMedium)
+        Text(
+            stringResource(if (isEmpty) R.string.choose_none_title else R.string.choose_title),
+            style = MaterialTheme.typography.headlineMedium,
+        )
+        Text(
+            stringResource(if (isEmpty) R.string.choose_none_body else R.string.choose_searching),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         if (hasFailed) Text(stringResource(R.string.choose_failed), color = MaterialTheme.colorScheme.error)
+        if (tvs.isEmpty()) SearchRings(isSearching = true, Modifier.padding(vertical = RemoteDimens.gap))
         tvs.forEach { tv ->
             val detail = if (tv == pairingWith) stringResource(R.string.choose_asking) else tv.host
             TvRow(tv.name, detail, onClick = { onChoose(tv) })
         }
-        if (tvs.isEmpty() && hasSearchedLong) {
-            Text(stringResource(R.string.choose_none_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.choose_none_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (wantsAddress || isEmpty) {
             Text(
                 stringResource(R.string.choose_address_title),
-                Modifier.padding(top = RemoteDimens.largeGap),
+                Modifier.padding(top = RemoteDimens.gap),
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(stringResource(R.string.choose_address_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -114,14 +147,7 @@ internal fun ChooseTvScreen(
             )
             WideButton(stringResource(R.string.action_connect), { onConnectAddress(address) }, isEnabled = address.isNotBlank() && pairingWith == null)
         } else {
-            Row(
-                Modifier.padding(vertical = RemoteDimens.gap),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap),
-            ) {
-                CircularProgressIndicator(Modifier.size(RemoteDimens.progress), strokeWidth = RemoteDimens.progressStroke)
-                Text(stringResource(R.string.choose_searching), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            SecondaryButton(stringResource(R.string.choose_address_action), { wantsAddress = true })
         }
         TextButton(onCancel, Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_cancel)) }
     }
@@ -159,16 +185,26 @@ internal fun TvRow(
 /** The TV shows 0-9 and A-F, so anything else is a slip. */
 internal fun cleanCode(typed: String) = typed.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(PAIRING_CODE_LENGTH)
 
+private val shakes = keyframes {
+    durationMillis = 250
+    -1f at 50
+    1f at 125
+    -0.5f at 190
+}
+
 /** Sends by itself once the code is complete. */
 @Composable
 internal fun EnterCodeScreen(
     tvName: String,
-    isWrong: Boolean,
+    wrongCodes: Int,
     onCode: (String) -> Unit,
     onCancel: () -> Unit,
     code: TextFieldState = rememberTextFieldState(),
 ) {
     val focus = remember { FocusRequester() }
+    val isWrong = wrongCodes > 0
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(wrongCodes) { if (isWrong) shake.animateTo(0f, shakes) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(code) {
         snapshotFlow { code.text.toString() }.filter { it.length == PAIRING_CODE_LENGTH }.collect(onCode)
@@ -182,6 +218,7 @@ internal fun EnterCodeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = RemoteDimens.gap)
+                .graphicsLayer { translationX = shake.value * RemoteDimens.shake.toPx() }
                 .focusRequester(focus)
                 .semantics { contentDescription = label },
             inputTransformation = {
@@ -205,7 +242,13 @@ internal fun EnterCodeScreen(
                 }
             },
         )
-        if (isWrong) Text(stringResource(R.string.code_wrong), color = MaterialTheme.colorScheme.error)
+        if (isWrong) {
+            Text(
+                stringResource(R.string.code_wrong),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         TextButton(onCancel, Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_cancel)) }
     }
 }
@@ -215,11 +258,12 @@ private fun CodeCell(character: Char?, isNext: Boolean, isWrong: Boolean, modifi
     val color = when {
         isWrong -> MaterialTheme.colorScheme.error
         isNext -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.outlineVariant
+        else -> MaterialTheme.colorScheme.outline
     }
     Box(
         modifier
             .heightIn(min = RemoteDimens.codeCellHeight)
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(RemoteDimens.codeCellCorner))
             .border(RemoteDimens.codeCellBorder, color, RoundedCornerShape(RemoteDimens.codeCellCorner)),
         contentAlignment = Alignment.Center,
     ) {
@@ -256,8 +300,8 @@ private fun ChooseTvFailedPreview() = ChooseTvPreview(previewTvs, hasFailed = tr
 
 @Preview
 @Composable
-private fun EnterCodePreview() = RemoteTheme { EnterCodeScreen("Living Room", isWrong = false, onCode = {}, onCancel = {}, TextFieldState("89C")) }
+private fun EnterCodePreview() = RemoteTheme { EnterCodeScreen("Living Room", wrongCodes = 0, onCode = {}, onCancel = {}, TextFieldState("89C")) }
 
 @Preview
 @Composable
-private fun EnterCodeWrongPreview() = RemoteTheme { EnterCodeScreen("Living Room", isWrong = true, onCode = {}, onCancel = {}, TextFieldState("89C853")) }
+private fun EnterCodeWrongPreview() = RemoteTheme { EnterCodeScreen("Living Room", wrongCodes = 1, onCode = {}, onCancel = {}, TextFieldState("89C853")) }

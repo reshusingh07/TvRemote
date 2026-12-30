@@ -6,9 +6,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -16,6 +18,8 @@ import com.tvremote.androidtv.AtvStatus
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.Phase
 import com.tvremote.app.readyShortcuts
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -33,13 +37,14 @@ class RemoteTouchTest {
     private val presses = mutableListOf<Press>()
     private var tvListens = true
     private var isShown by mutableStateOf(true)
+    private var padMode by mutableStateOf(PadMode.ARROWS)
 
     private fun showRemote(phase: Phase = Phase.CONNECTED, poweredOn: Boolean = true) = rule.setContent {
         if (isShown) RemoteTheme {
             RemoteScreen(
                 tvName = "TV",
                 connection = ConnectionState(phase, AtvStatus(ready = phase == Phase.CONNECTED, poweredOn = poweredOn)),
-                padMode = PadMode.ARROWS,
+                padMode = padMode,
                 shortcuts = readyShortcuts.take(3),
                 isPairing = false,
                 actions = RemoteActions(
@@ -83,6 +88,8 @@ class RemoteTouchTest {
         "Mute" to KeyEvent.KEYCODE_VOLUME_MUTE,
         "Volume down" to KeyEvent.KEYCODE_VOLUME_DOWN,
         "Volume up" to KeyEvent.KEYCODE_VOLUME_UP,
+        "Channel up" to KeyEvent.KEYCODE_CHANNEL_UP,
+        "Channel down" to KeyEvent.KEYCODE_CHANNEL_DOWN,
         "Rewind" to KeyEvent.KEYCODE_MEDIA_REWIND,
         "Play or pause" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
         "Fast forward" to KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
@@ -175,6 +182,39 @@ class RemoteTouchTest {
         isShown = false
         rule.waitForIdle()
         assertNoMorePresses()
+    }
+
+    @Test
+    fun `changing to the touchpad stops a held arrow`() {
+        showRemote()
+        key("Up").hold(900)
+        padMode = PadMode.SWIPE
+        rule.waitForIdle()
+        assertNoMorePresses()
+    }
+
+    @Test
+    fun `the whole ring around OK belongs to the arrows`() {
+        showRemote()
+        val ok = key("OK").fetchSemanticsNode().boundsInRoot
+        val up = key("Up").fetchSemanticsNode().boundsInRoot
+        val ring = (up.top - ok.center.y) * 0.8f
+        val expected = mapOf(
+            40.0 to KeyEvent.KEYCODE_DPAD_UP,
+            50.0 to KeyEvent.KEYCODE_DPAD_RIGHT,
+            130.0 to KeyEvent.KEYCODE_DPAD_RIGHT,
+            140.0 to KeyEvent.KEYCODE_DPAD_DOWN,
+            220.0 to KeyEvent.KEYCODE_DPAD_DOWN,
+            230.0 to KeyEvent.KEYCODE_DPAD_LEFT,
+            310.0 to KeyEvent.KEYCODE_DPAD_LEFT,
+            320.0 to KeyEvent.KEYCODE_DPAD_UP,
+        )
+        for (clockwise in expected.keys) {
+            val angle = Math.toRadians(clockwise)
+            rule.onRoot().performTouchInput { click(ok.center + Offset(-ring * sin(angle).toFloat(), ring * cos(angle).toFloat())) }
+        }
+        rule.waitForIdle()
+        assertEquals(expected.values.toList(), presses.map { it.code })
     }
 
     @Test

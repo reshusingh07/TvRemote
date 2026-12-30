@@ -23,11 +23,11 @@ class EnterCodeTest {
 
     private val codes = mutableListOf<String>()
     private val typed = TextFieldState()
-    private var isWrong by mutableStateOf(false)
+    private var wrongCodes by mutableStateOf(0)
     private val field get() = rule.onNodeWithContentDescription("Pairing code")
 
     private fun showScreen() = rule.setContent {
-        RemoteTheme { EnterCodeScreen("TV", isWrong, onCode = { codes += it }, onCancel = {}, typed) }
+        RemoteTheme { EnterCodeScreen("TV", wrongCodes, onCode = { codes += it }, onCancel = {}, typed) }
     }
 
     @Test
@@ -50,7 +50,7 @@ class EnterCodeTest {
         showScreen()
         field.performTextInput("89C853")
         rule.waitForIdle()
-        isWrong = true
+        wrongCodes = 1
         rule.onNodeWithText("That code doesn’t match. Check the TV and try again.").assertExists()
         assertEquals("89C853", typed.text.toString())
         assertEquals(1, codes.size)

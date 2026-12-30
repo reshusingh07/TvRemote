@@ -79,7 +79,7 @@ class RemoteAppTest {
             ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = false)) to "Asleep. Press power to wake it.",
             ConnectionState(Phase.CONNECTING) to "Connecting…",
             ConnectionState(Phase.RECONNECTING) to "Connection lost. Reconnecting…",
-            ConnectionState(Phase.UNREACHABLE) to "No answer. Check the TV and Wi-Fi.",
+            ConnectionState(Phase.UNREACHABLE) to "No answer",
             ConnectionState(Phase.PAIR_AGAIN) to "Pair with Living Room again",
             ConnectionState(Phase.IDENTITY_CHANGED) to "Is this still your TV?",
         )) {
@@ -118,9 +118,25 @@ class RemoteAppTest {
     }
 
     @Test
+    fun `the address can also be typed when only another TV is found`() {
+        showApp(noTvs.copy(isChoosingTv = true, nearby = listOf(nearby)))
+        rule.onNodeWithText("IP address").assertDoesNotExist()
+        rule.onNodeWithText("Enter an IP address").performClick()
+        assertShows("IP address")
+        assertShows("Bedroom")
+    }
+
+    @Test
+    fun `the identity warning leads to the other TVs`() {
+        showApp(paired.copy(connection = ConnectionState(Phase.IDENTITY_CHANGED)))
+        rule.onNodeWithText("Choose another TV").performClick()
+        assertShows("Your TVs")
+    }
+
+    @Test
     fun `each button opens its panel, and leaving the remote closes it`() {
         showApp(paired)
-        for ((open, title) in listOf("Keyboard" to "Type on the TV", "More" to "More buttons", "Edit shortcuts" to "Shortcuts")) {
+        for ((open, title) in listOf("Keyboard" to "Type on the TV", "Edit shortcuts" to "Shortcuts")) {
             tapIcon(open)
             assertShows(title)
             state = noTvs

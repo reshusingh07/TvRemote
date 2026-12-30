@@ -21,25 +21,29 @@
     <string name="volume_level">Volume %1$d</string>
     <string name="volume">Volume</string>
     <string name="volume_muted">Muted</string>
-    <string name="pad_arrows">Arrows</string>
-    <string name="pad_touchpad">Swipe</string>
+    <string name="volume_short">Vol</string>
+    <string name="channel">Channel</string>
+    <string name="pad_arrows">D-pad</string>
+    <string name="pad_touchpad">Touchpad</string>
     <string name="touchpad_hint">Swipe to move. Tap for OK.</string>
 
     <string name="status_connected">Connected</string>
     <string name="status_asleep">Asleep. Press power to wake it.</string>
     <string name="status_connecting">Connecting…</string>
     <string name="status_reconnecting">Connection lost. Reconnecting…</string>
-    <string name="status_unreachable">No answer. Check the TV and Wi-Fi.</string>
+    <string name="status_unreachable">No answer</string>
+    <string name="unreachable_hint">Is the TV on, and on this Wi-Fi?</string>
+    <string name="action_try_again">Try again</string>
     <string name="status_idle">Not connected</string>
     <string name="pair_again_title">Pair with %1$s again</string>
     <string name="pair_again_reason">The TV no longer accepts this phone. This happens after a reset, or if the phone was removed on the TV.</string>
     <string name="identity_changed_title">Is this still your TV?</string>
     <string name="identity_changed_reason">%1$s answers with a different identity than before. If you reset or replaced it, pair again. If not, don’t connect.</string>
     <string name="action_pair_again">Pair again</string>
+    <string name="action_choose_another">Choose another TV</string>
 
     <string name="action_switch_tv">Switch TV</string>
     <string name="action_keyboard">Keyboard</string>
-    <string name="action_more">More</string>
 
     <string name="welcome_title">Control your TV from this phone</string>
     <string name="welcome_body">It works over your Wi-Fi with Android TV and Google TV. There’s nothing to install on the TV.</string>
@@ -51,6 +55,7 @@
     <string name="choose_searching">Searching on this Wi-Fi…</string>
     <string name="choose_none_title">No TV found yet</string>
     <string name="choose_none_body">Turn the TV on and connect it to the same Wi-Fi as this phone. Still searching.</string>
+    <string name="choose_address_action">Enter an IP address</string>
     <string name="choose_address_title">Know the TV’s IP address?</string>
     <string name="choose_address_body">It’s in the TV’s network settings.</string>
     <string name="choose_address_label">IP address</string>
@@ -66,8 +71,6 @@
     <string name="keyboard_label">Text</string>
     <string name="action_delete_letter">Delete on TV</string>
     <string name="action_send">Send</string>
-    <string name="more_title">More buttons</string>
-    <string name="more_channels">Channel buttons only work with live TV.</string>
     <string name="tvs_title">Your TVs</string>
     <string name="action_add_tv">Add a TV</string>
     <string name="action_rename_tv">Rename %1$s</string>

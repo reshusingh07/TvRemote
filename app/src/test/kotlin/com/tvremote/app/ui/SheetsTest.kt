@@ -79,15 +79,6 @@ class SheetsTest {
     }
 
     @Test
-    fun `the channel buttons send their codes`() {
-        val codes = mutableListOf<Int>()
-        show { MoreSheet { code, _ -> codes.add(code) } }
-        tap("Channel up")
-        tap("Channel down")
-        assertEquals(listOf(KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN), codes)
-    }
-
-    @Test
     fun `each TV row acts on its own TV`() {
         show {
             TvsSheet(

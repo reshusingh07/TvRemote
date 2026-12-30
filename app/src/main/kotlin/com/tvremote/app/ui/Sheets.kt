@@ -22,7 +22,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -100,17 +99,6 @@ internal fun KeyboardSheet(onSend: (String) -> Boolean, onKey: (code: Int, isRep
 }
 
 @Composable
-internal fun MoreSheet(onKey: (code: Int, isRepeat: Boolean) -> Boolean) {
-    SheetColumn(stringResource(R.string.more_title)) {
-        Text(stringResource(R.string.more_channels), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap)) {
-            LabeledKey(R.drawable.ic_down, R.string.key_channel_down, { onKey(KeyEvent.KEYCODE_CHANNEL_DOWN, it) }, Modifier.weight(1f))
-            LabeledKey(R.drawable.ic_up, R.string.key_channel_up, { onKey(KeyEvent.KEYCODE_CHANNEL_UP, it) }, Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
 internal fun TvsSheet(
     tvs: List<SavedTv>,
     currentKey: String?,
@@ -127,9 +115,7 @@ internal fun TvsSheet(
                 IconButton({ onForget(tv) }) { Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.action_forget_tv, tv.title)) }
             }
         }
-        OutlinedButton(onAdd, Modifier.fillMaxWidth().heightIn(min = RemoteDimens.keyHeight)) {
-            Text(stringResource(R.string.action_add_tv), style = MaterialTheme.typography.titleMedium)
-        }
+        SecondaryButton(stringResource(R.string.action_add_tv), onAdd)
     }
 }
 
@@ -150,7 +136,8 @@ internal fun ShortcutsSheet(shortcuts: List<Shortcut>, onEdit: ((List<Shortcut>)
         Text(stringResource(R.string.shortcuts_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
         shortcuts.forEachIndexed { index, shortcut ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(shortcut.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                AppBadge(shortcut.name)
+                Text(shortcut.name, Modifier.weight(1f).padding(start = RemoteDimens.gap), style = MaterialTheme.typography.titleMedium)
                 IconButton({ onEdit { it.moved(shortcut, by = -1) } }, enabled = index > 0) {
                     Icon(painterResource(R.drawable.ic_up), stringResource(R.string.action_move_up, shortcut.name))
                 }
@@ -230,7 +217,7 @@ internal fun ForgetDialog(tv: SavedTv, onForget: () -> Unit, onDismiss: () -> Un
 @Composable
 private fun SheetPreview(content: @Composable () -> Unit) = RemoteTheme {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Surface(shape = BottomSheetDefaults.ExpandedShape, color = MaterialTheme.colorScheme.background) {
+        Surface(shape = BottomSheetDefaults.ExpandedShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 BottomSheetDefaults.DragHandle()
                 content()
@@ -242,10 +229,6 @@ private fun SheetPreview(content: @Composable () -> Unit) = RemoteTheme {
 @Preview
 @Composable
 private fun KeyboardSheetPreview() = SheetPreview { KeyboardSheet(onSend = { true }, onKey = { _, _ -> true }, firstText = "lofi songs") }
-
-@Preview
-@Composable
-private fun MoreSheetPreview() = SheetPreview { MoreSheet { _, _ -> true } }
 
 @Preview
 @Composable
