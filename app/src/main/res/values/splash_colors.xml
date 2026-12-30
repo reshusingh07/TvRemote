@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="splash_background">#CFD2D9</color>
-    <color name="splash_socket_top">#A3A8B5</color>
-    <color name="splash_socket_bottom">#DFE2E7</color>
-    <color name="splash_edge_clear">#006E7585</color>
-    <color name="splash_edge_mid">#366E7585</color>
-    <color name="splash_edge_dark">#996E7585</color>
+    <color name="splash_background">#14171D</color>
+    <color name="splash_socket_top">#050608</color>
+    <color name="splash_socket_bottom">#2A2F3A</color>
+    <color name="splash_edge_clear">#00000000</color>
+    <color name="splash_edge_mid">#43000000</color>
+    <color name="splash_edge_dark">#BF000000</color>
     <color name="splash_rim_clear">#00FFFFFF</color>
-    <color name="splash_rim_light">#BFFFFFFF</color>
-    <color name="splash_shadow_core">#B25A2A12</color>
-    <color name="splash_shadow_mid">#8F5A2A12</color>
-    <color name="splash_shadow_soft">#325A2A12</color>
-    <color name="splash_shadow_clear">#005A2A12</color>
-    <bool name="splash_light_status_bar">true</bool>
+    <color name="splash_rim_light">#42FFFFFF</color>
+    <color name="splash_shadow_core">#D9000000</color>
+    <color name="splash_shadow_mid">#AD000000</color>
+    <color name="splash_shadow_soft">#3D000000</color>
+    <color name="splash_shadow_clear">#00000000</color>
+    <bool name="splash_light_status_bar">false</bool>
 </resources>

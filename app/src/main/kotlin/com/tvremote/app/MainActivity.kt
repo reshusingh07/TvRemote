@@ -25,7 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tvremote.app.ui.RemoteApp
 
 /** Into the splash motion: the ball has flicked and all but stopped. */
-private const val BALL_SETTLED_MILLIS = 815L
+private const val BALL_SETTLED_MILLIS = 1_815L
 
 class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<RemoteViewModel>()

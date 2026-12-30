@@ -33,7 +33,7 @@
                 </gradient>
             </aapt:attr>
         </path>
-        <group android:name="ball_shadow" android:pivotX="316" android:pivotY="260">
+        <group android:name="ball_shadow" android:pivotX="316" android:pivotY="260" android:scaleX="0.95" android:scaleY="0.95">
             <group android:pivotX="294" android:pivotY="330" android:scaleY="0.904">
                 <path android:pathData="M148,330a146,146 0,1 1,292 0a146,146 0,1 1,-292 0z">
                     <aapt:attr name="android:fillColor">
@@ -70,7 +70,7 @@
                 </gradient>
             </aapt:attr>
         </path>
-        <group android:name="ball" android:pivotX="316" android:pivotY="260">
+        <group android:name="ball" android:pivotX="316" android:pivotY="260" android:scaleX="0.95" android:scaleY="0.95">
             <path android:pathData="M210,260a106,106 0,1 1,212 0a106,106 0,1 1,-212 0z">
                 <aapt:attr name="android:fillColor">
                     <gradient

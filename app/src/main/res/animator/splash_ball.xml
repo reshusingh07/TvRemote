@@ -4,15 +4,15 @@
     <objectAnimator
         android:propertyName="translateX"
         android:startOffset="0"
-        android:duration="343"
+        android:duration="640"
         android:valueFrom="-28"
         android:valueTo="-66.5"
         android:valueType="floatType"
         android:interpolator="@interpolator/splash_pull" />
     <objectAnimator
         android:propertyName="translateX"
-        android:startOffset="343"
-        android:duration="811"
+        android:startOffset="640"
+        android:duration="1514"
         android:valueFrom="-66.5"
         android:valueTo="0"
         android:valueType="floatType"
@@ -20,15 +20,15 @@
     <objectAnimator
         android:propertyName="translateY"
         android:startOffset="0"
-        android:duration="343"
+        android:duration="640"
         android:valueFrom="28"
         android:valueTo="66.5"
         android:valueType="floatType"
         android:interpolator="@interpolator/splash_pull" />
     <objectAnimator
         android:propertyName="translateY"
-        android:startOffset="343"
-        android:duration="811"
+        android:startOffset="640"
+        android:duration="1514"
         android:valueFrom="66.5"
         android:valueTo="0"
         android:valueType="floatType"
@@ -36,17 +36,17 @@
     <objectAnimator
         android:propertyName="scaleX"
         android:startOffset="0"
-        android:duration="343"
-        android:valueFrom="0.12"
-        android:valueTo="1"
+        android:duration="640"
+        android:valueFrom="0.114"
+        android:valueTo="0.95"
         android:valueType="floatType"
         android:interpolator="@interpolator/splash_pull" />
     <objectAnimator
         android:propertyName="scaleY"
         android:startOffset="0"
-        android:duration="343"
-        android:valueFrom="0.12"
-        android:valueTo="1"
+        android:duration="640"
+        android:valueFrom="0.114"
+        android:valueTo="0.95"
         android:valueType="floatType"
         android:interpolator="@interpolator/splash_pull" />
 </set>
