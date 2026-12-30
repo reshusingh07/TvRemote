@@ -1,0 +1,189 @@
+package com.tvremote.app.ui
+
+import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import com.tvremote.androidtv.AtvStatus
+import com.tvremote.androidtv.ConnectionState
+import com.tvremote.androidtv.Phase
+import com.tvremote.app.readyShortcuts
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.junit.Rule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class RemoteTouchTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private data class Press(val code: Int, val isRepeat: Boolean = false)
+
+    private val presses = mutableListOf<Press>()
+    private var tvListens = true
+    private var isShown by mutableStateOf(true)
+
+    private fun showRemote(phase: Phase = Phase.CONNECTED, poweredOn: Boolean = true) = rule.setContent {
+        if (isShown) RemoteTheme {
+            RemoteScreen(
+                tvName = "TV",
+                connection = ConnectionState(phase, AtvStatus(ready = phase == Phase.CONNECTED, poweredOn = poweredOn)),
+                padMode = PadMode.ARROWS,
+                shortcuts = readyShortcuts.take(3),
+                isPairing = false,
+                actions = RemoteActions(
+                    onKey = { code, isRepeat ->
+                        if (tvListens) presses += Press(code, isRepeat)
+                        tvListens
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun key(label: String): SemanticsNodeInteraction =
+        if (label == "OK") rule.onNodeWithText(label) else rule.onNodeWithContentDescription(label)
+
+    private fun SemanticsNodeInteraction.hold(millis: Long) {
+        performTouchInput { down(center) }
+        pass(millis)
+    }
+
+    private fun pass(millis: Long) {
+        rule.mainClock.advanceTimeBy(millis)
+        rule.waitForIdle()
+    }
+
+    private fun assertNoMorePresses() {
+        val before = presses.toList()
+        pass(2_000)
+        assertEquals(before, presses)
+    }
+
+    private val keys = mapOf(
+        "Power" to KeyEvent.KEYCODE_POWER,
+        "Up" to KeyEvent.KEYCODE_DPAD_UP,
+        "Down" to KeyEvent.KEYCODE_DPAD_DOWN,
+        "Left" to KeyEvent.KEYCODE_DPAD_LEFT,
+        "Right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+        "OK" to KeyEvent.KEYCODE_DPAD_CENTER,
+        "Back" to KeyEvent.KEYCODE_BACK,
+        "Home" to KeyEvent.KEYCODE_HOME,
+        "Mute" to KeyEvent.KEYCODE_VOLUME_MUTE,
+        "Volume down" to KeyEvent.KEYCODE_VOLUME_DOWN,
+        "Volume up" to KeyEvent.KEYCODE_VOLUME_UP,
+        "Rewind" to KeyEvent.KEYCODE_MEDIA_REWIND,
+        "Play or pause" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        "Fast forward" to KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+    )
+
+    private fun tapEveryKey() {
+        keys.keys.forEach { label ->
+            key(label).also { if (label != "Power") it.performScrollTo() }.performClick()
+        }
+        rule.waitForIdle()
+        assertEquals(keys.values.map { Press(it) }, presses)
+    }
+
+    @Test
+    fun `every key sends its code once per tap`() {
+        showRemote()
+        tapEveryKey()
+    }
+
+    @Test
+    fun `every key still tries to send while the TV is asleep`() {
+        showRemote(poweredOn = false)
+        tapEveryKey()
+    }
+
+    @Test
+    fun `every key still tries to send while the TV does not answer`() {
+        showRemote(Phase.UNREACHABLE)
+        tapEveryKey()
+    }
+
+    @Test
+    fun `ten quick taps are ten presses`() {
+        showRemote()
+        repeat(10) { key("Right").performClick() }
+        rule.waitForIdle()
+        assertEquals(List(10) { Press(KeyEvent.KEYCODE_DPAD_RIGHT) }, presses)
+    }
+
+    @Test
+    fun `holding an arrow or volume repeats until the finger lifts`() {
+        showRemote()
+        for (label in listOf("Up", "Down", "Left", "Right", "Volume up", "Volume down")) {
+            presses.clear()
+            key(label).hold(1_500)
+            assertTrue(presses.size in 7..12, "$label was sent ${presses.size} times")
+            assertEquals(listOf(false) + List(presses.size - 1) { true }, presses.map { it.isRepeat })
+            key(label).performTouchInput { up() }
+            assertNoMorePresses()
+        }
+    }
+
+    @Test
+    fun `holding any other key is one press, sent when the finger lifts`() {
+        showRemote()
+        for (label in listOf("OK", "Back", "Home", "Mute", "Play or pause", "Power")) {
+            presses.clear()
+            key(label).hold(2_000)
+            assertEquals(emptyList(), presses, label)
+            key(label).performTouchInput { up() }
+            rule.waitForIdle()
+            assertEquals(1, presses.size, label)
+        }
+    }
+
+    @Test
+    fun `a cancelled touch stops repeating`() {
+        showRemote()
+        key("Up").hold(900)
+        assertTrue(presses.size > 1)
+        key("Up").performTouchInput { cancel() }
+        assertNoMorePresses()
+    }
+
+    @Test
+    fun `nothing repeats after the finger slid off and lifted`() {
+        showRemote()
+        key("Up").hold(900)
+        key("Up").performTouchInput { moveTo(Offset(-400f, -400f)) }
+        pass(500)
+        key("Up").performTouchInput { up() }
+        assertNoMorePresses()
+        assertTrue(presses.all { it.code == KeyEvent.KEYCODE_DPAD_UP })
+    }
+
+    @Test
+    fun `leaving the screen stops a held key`() {
+        showRemote()
+        key("Up").hold(900)
+        isShown = false
+        rule.waitForIdle()
+        assertNoMorePresses()
+    }
+
+    @Test
+    fun `a press the TV did not get ends the repeating for good`() {
+        showRemote()
+        key("Up").hold(900)
+        tvListens = false
+        pass(500)
+        tvListens = true
+        assertNoMorePresses()
+    }
+}
