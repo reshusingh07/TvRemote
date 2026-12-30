@@ -11,6 +11,8 @@ android {
         }
     }
     defaultConfig { minSdk = 26 }
+    // The socket option set through android.system.Os does nothing in tests on the computer.
+    testOptions { unitTests.isReturnDefaultValues = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

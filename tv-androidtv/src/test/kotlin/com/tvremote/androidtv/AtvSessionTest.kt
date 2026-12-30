@@ -30,7 +30,9 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -140,6 +142,27 @@ class AtvSessionTest {
             val session = AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, key, it.port, silenceLimit = limit)
             assertIs<SocketTimeoutException>(failureOf(session))
             assertTrue(assertNotNull(session.silence) >= limit)
+        }
+    }
+
+    /** Real TVs answer no key and only ping when idle, so steady scrolling is silent for as long as it lasts. */
+    @Test
+    fun `sending keys keeps a silent TV connected, and it counts as lost once they stop`(): Unit = runBlocking {
+        FakeTv {
+            greet()
+            recordForever()
+        }.use { tv ->
+            val key = TestIdentity.tv.certificate.keyFingerprint()
+            val limit = 500.milliseconds
+            val session = AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, key, tv.port, silenceLimit = limit)
+            val failure = async(Dispatchers.IO) { failureOf(session) }
+            withTimeout(5.seconds) { session.status.first { it.ready } }
+            repeat(20) {
+                assertTrue(session.sendKey(22), "Lost after $it keys")
+                delay(100.milliseconds)
+            }
+            assertTrue(assertNotNull(session.silence) >= limit * 3)
+            assertIs<SocketTimeoutException>(withTimeout(5.seconds) { failure.await() })
         }
     }
 
