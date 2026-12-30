@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="splash_background">#14171D</color>
+    <color name="splash_socket_top">#050608</color>
+    <color name="splash_socket_bottom">#2A2F3A</color>
+    <color name="splash_edge_clear">#00000000</color>
+    <color name="splash_edge_mid">#43000000</color>
+    <color name="splash_edge_dark">#BF000000</color>
+    <color name="splash_rim_clear">#00FFFFFF</color>
+    <color name="splash_rim_light">#42FFFFFF</color>
+    <color name="splash_shadow_core">#D9000000</color>
+    <color name="splash_shadow_mid">#AD000000</color>
+    <color name="splash_shadow_soft">#3D000000</color>
+    <color name="splash_shadow_clear">#00000000</color>
+    <bool name="splash_light_status_bar">false</bool>
+</resources>
