@@ -13,8 +13,12 @@ import com.tvremote.androidtv.proto.RemoteSetVolumeLevel
 import com.tvremote.androidtv.proto.RemoteStart
 import com.tvremote.androidtv.proto.RemoteTextFieldStatus
 import java.io.IOException
+import java.net.ServerSocket
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLProtocolException
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -89,6 +93,7 @@ class AtvSessionTest {
                 assertEquals(5 to 38, ime_counter to field_counter)
                 assertEquals("hi", edit_info.single().text_field_status?.value_)
             }
+            assertFalse(session.openLink(" "), "the TV hangs up on an empty link")
             assertTrue(session.openLink("https://example.com"))
             assertEquals("https://example.com", nextReceived().remote_app_link_launch_request?.app_link)
 
@@ -120,6 +125,26 @@ class AtvSessionTest {
             assertIs<IOException>(failure)
             assertFalse(failure is AtvException, "$failure")
         }
+    }
+
+    /** Treating this as "not paired" would stop the app from ever reconnecting to a restarting TV. */
+    @Test
+    fun `a TV hanging up during the handshake is a plain connection error`() {
+        ServerSocket(0).use { server ->
+            thread(isDaemon = true) { server.accept().use { it.getInputStream().read(ByteArray(4096)) } }
+            val address = AtvAddress("127.0.0.1")
+            val failure = failureOf(AtvSession(address, TestIdentity.phone.client, tvKey = "00", port = server.localPort))
+            assertIs<IOException>(failure)
+            assertFalse(failure is AtvException, "$failure")
+        }
+    }
+
+    @Test
+    fun `Android's wording of a refusal is recognised`() {
+        val refused = "Read error: ssl=0x1: Failure in SSL library, usually a protocol error\n" +
+            "error:10000416:SSL routines:OPENSSL_internal:SSLV3_ALERT_CERTIFICATE_UNKNOWN (tls_record.cc:491 0x1:0x3)"
+        assertTrue(SSLProtocolException(refused).isRefusalByTv())
+        assertFalse(SSLHandshakeException("connection closed").isRefusalByTv())
     }
 
     @Test

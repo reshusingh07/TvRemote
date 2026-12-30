@@ -13,7 +13,6 @@ import com.tvremote.androidtv.proto.RemotePingResponse
 import com.tvremote.androidtv.proto.RemoteSetActive
 import java.io.IOException
 import java.net.Socket
-import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
@@ -95,7 +94,7 @@ class AtvSession(
             currentCoroutineContext().ensureActive()
             throw when {
                 e.causedByWrongKey() -> AtvException.IdentityChanged(e)
-                e is SSLException && !_status.value.ready -> AtvException.NotPaired(e)
+                e.isRefusalByTv() -> AtvException.NotPaired(e)
                 else -> e
             }
         } finally {
@@ -123,7 +122,8 @@ class AtvSession(
 
     /** The TV does not confirm that anything opened. */
     fun openLink(link: String): Boolean =
-        send(RemoteMessage(remote_app_link_launch_request = RemoteAppLinkLaunchRequest(link)))
+        // The TV answers an empty link by dropping the connection.
+        link.isNotBlank() && send(RemoteMessage(remote_app_link_launch_request = RemoteAppLinkLaunchRequest(link)))
 
     private fun send(message: RemoteMessage): Boolean = outbox?.trySend(message)?.isSuccess == true
 

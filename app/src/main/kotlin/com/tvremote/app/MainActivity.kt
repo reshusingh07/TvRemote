@@ -11,7 +11,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
@@ -121,12 +120,13 @@ private fun PocScreen(
     MaterialTheme(colorScheme = darkColorScheme()) {
         if (state.awaitingCode) CodeDialog(state.wrongCode, onCode, onCancelCode)
         Surface(Modifier.fillMaxSize()) {
-            Column(
+            // One scrolling list, so the keyboard or a small screen cannot hide the buttons for good.
+            LazyColumn(
                 Modifier.safeDrawingPadding().padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (state.connectedTo == null) "Not connected" else "Connected: ${state.connectedTo} ${state.status}")
-                state.tvs.forEach { tv ->
+                item { Text(if (state.connectedTo == null) "Not connected" else "Connected: ${state.connectedTo} ${state.status}") }
+                items(state.tvs) { tv ->
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${tv.name} ${tv.host}")
                         Button({ onPair(tv) }) { Text("Pair") }
@@ -136,19 +136,22 @@ private fun PocScreen(
                         }
                     }
                 }
-                OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), singleLine = true)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button({ onType(input) }) { Text("Type on TV") }
-                    Button({ onOpen(input) }) { Text("Open link") }
-                    Button({ onOpen("https://www.youtube.com") }) { Text("YouTube") }
-                    Button(onMeasure) { Text("Measure") }
+                item { OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), singleLine = true) }
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button({ onType(input) }) { Text("Type on TV") }
+                        Button({ onKey(KeyEvent.KEYCODE_DEL) }) { Text("Delete") }
+                        Button({ onOpen(input) }) { Text("Open link") }
+                        Button({ onOpen("https://www.youtube.com") }) { Text("YouTube") }
+                        Button(onMeasure) { Text("Measure") }
+                    }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    keys.forEach { (label, code) -> Button({ onKey(code) }) { Text(label) } }
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        keys.forEach { (label, code) -> Button({ onKey(code) }) { Text(label) } }
+                    }
                 }
-                LazyColumn(Modifier.weight(1f)) {
-                    items(state.log) { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
+                items(state.log) { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }

@@ -44,6 +44,18 @@ data class PocState(
     val log: List<String> = emptyList(),
 )
 
+/**
+ * A network handle dies with its network (hotspot or Wi-Fi restarted), so every other try goes without it.
+ * Ends when [attempt] returns false.
+ */
+internal suspend fun retryWithAndWithoutNetwork(delayMs: Long, attempt: suspend (useNetwork: Boolean) -> Boolean) {
+    var useNetwork = true
+    while (attempt(useNetwork)) {
+        useNetwork = !useNetwork
+        delay(delayMs)
+    }
+}
+
 class PocViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(PocState())
     val state: StateFlow<PocState> = _state.asStateFlow()
@@ -107,7 +119,10 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             // shortcut: fixed retry delay, replace with backoff and network callbacks in Phase 1
-            while (serve(_state.value.tvs.find { it.name == tv.name } ?: tv, tvKey)) delay(RETRY_DELAY_MS)
+            retryWithAndWithoutNetwork(RETRY_DELAY_MS) { useNetwork ->
+                val latest = _state.value.tvs.find { it.name == tv.name } ?: tv
+                serve(if (useNetwork) latest else latest.copy(network = null), tvKey)
+            }
         }
     }
 
@@ -155,13 +170,13 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(awaitingCode = true) }
             } catch (e: IOException) {
                 log("Pairing failed to start: ${e.describe()}")
-                closePairing()
+                abandonPairing()
             }
         }
     }
 
     fun cancelPairing() {
-        viewModelScope.launch { closePairing() }
+        viewModelScope.launch { abandonPairing() }
     }
 
     fun submitCode(code: String) {
@@ -182,7 +197,7 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(wrongCode = true) }
             } catch (e: IOException) {
                 log("Pairing failed: ${e.describe()}")
-                closePairing()
+                abandonPairing()
             }
         }
     }
@@ -196,7 +211,6 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun open(link: String) {
-        // The TV answers an empty link by dropping the connection.
         if (link.isBlank()) {
             log("Enter a link first")
             return
@@ -225,6 +239,12 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         // Closing a TLS socket writes to the network, which the main thread may not do.
         pairing?.let { Thread(it::close).start() }
+    }
+
+    /** Pairing again interrupts the connection, so an unfinished attempt has to bring it back. */
+    private suspend fun abandonPairing() {
+        closePairing()
+        target?.takeIf { it.name in _state.value.paired }?.let(::connect)
     }
 
     private suspend fun closePairing() {

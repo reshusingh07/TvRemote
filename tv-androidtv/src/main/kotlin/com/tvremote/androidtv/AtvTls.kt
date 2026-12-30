@@ -9,6 +9,7 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
@@ -42,10 +43,15 @@ internal fun Socket.startTls(address: AtvAddress, port: Int, identity: ClientIde
 internal fun Throwable.causedByWrongKey(): Boolean =
     generateSequence(this) { it.cause }.any { it is WrongKeyException }
 
+/** Only a certificate alert means the TV refused this phone. A handshake cut short is also an SSLException, but can be retried. */
+internal fun Throwable.isRefusalByTv(): Boolean =
+    generateSequence(this) { it.cause }.any { it is SSLException && CERTIFICATE_ALERT.containsMatchIn(it.message.orEmpty()) }
+
 internal class WrongKeyException : CertificateException("Unexpected TV key")
 
 private const val CONNECT_TIMEOUT_MS = 4_000
 private const val ALIAS = "client"
+private val CERTIFICATE_ALERT = Regex("alert.*(certificate|unknown_ca|access_denied)", RegexOption.IGNORE_CASE)
 
 private class PinnedTrustManager(private val expectedKey: String?) : X509TrustManager {
     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
