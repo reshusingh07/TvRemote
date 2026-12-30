@@ -7,10 +7,23 @@ option java_package = "com.tvremote.app.proto";
 // Most recently used first.
 message SavedTvList {
   repeated SavedTvRecord tvs = 1;
+  // Missing until the user edits the ready-made shortcuts.
+  ShortcutList shortcuts = 2;
+  bool swipe_pad = 3;
 }
 
 message SavedTvRecord {
   string key = 1;
   string name = 2;
   string host = 3;
+  string label = 4;
+}
+
+message ShortcutList {
+  repeated ShortcutRecord items = 1;
+}
+
+message ShortcutRecord {
+  string name = 1;
+  string link = 2;
 }

@@ -12,8 +12,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** A paired TV. [key] is its fingerprint and the only reliable identity: names repeat and addresses change. */
-data class SavedTv(val key: String, val name: String, val host: String)
+/**
+ * A paired TV. [key] is its fingerprint and the only reliable identity: names repeat and addresses change.
+ * [name] is how the TV announces itself, which the search relies on. [label] is the user's own name for it.
+ */
+data class SavedTv(val key: String, val name: String, val host: String, val label: String = "") {
+    val title: String get() = label.ifEmpty { name }
+}
 
 enum class Phase {
     IDLE,
