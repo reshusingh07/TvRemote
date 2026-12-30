@@ -70,7 +70,7 @@ internal fun RemoteApp(
             BackHandler(onBack = viewModel::cancelPairing)
             EnterCodeScreen(
                 tvName = state.pairingWith?.name.orEmpty(),
-                isWrong = state.wrongCode,
+                isWrong = state.wrongCodes > 0,
                 onCode = viewModel::submitCode,
                 onCancel = viewModel::cancelPairing,
             )

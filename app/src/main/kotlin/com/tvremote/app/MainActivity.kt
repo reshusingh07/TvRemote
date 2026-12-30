@@ -63,6 +63,9 @@ class MainActivity : ComponentActivity() {
 
     private fun startIfAllowed() {
         isAllowed = permission == null || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-        if (isAllowed) viewModel.start()
+        if (isAllowed) {
+            isDenied = false
+            viewModel.start()
+        }
     }
 }

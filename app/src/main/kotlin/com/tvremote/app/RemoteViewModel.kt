@@ -44,7 +44,8 @@ internal data class RemoteState(
     /** The TV asked to pair, whether or not it is showing its code yet. */
     val pairingWith: DiscoveredTv? = null,
     val awaitingCode: Boolean = false,
-    val wrongCode: Boolean = false,
+    /** Counted, so that a second wrong code can be told from the first. */
+    val wrongCodes: Int = 0,
     val pairingFailed: Boolean = false,
     val currentKey: String? = null,
     val connection: ConnectionState = ConnectionState(),
@@ -82,6 +83,7 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     @Volatile
     private var connection: TvConnection? = null
     private var pairing: AtvPairing? = null
+    private var checking: Job? = null
 
     init {
         viewModelScope.launch {
@@ -154,6 +156,7 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     }
 
     fun connect(tv: SavedTv) {
+        if (_state.value.pairingWith != null) viewModelScope.launch { closePairing() }
         val previous = connecting
         connecting = viewModelScope.launch {
             previous?.cancelAndJoin()
@@ -269,9 +272,12 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     fun submitCode(code: String) {
         val attempt = pairing ?: return
         val tv = _state.value.pairingWith ?: return
-        log("Sending code")
-        _state.update { it.copy(wrongCode = false) }
-        viewModelScope.launch {
+        val previous = checking
+        checking = viewModelScope.launch {
+            // One at a time, because the answers do not say which code they are for.
+            previous?.join()
+            if (pairing !== attempt) return@launch
+            log("Sending code")
             try {
                 val replaced = _state.value.takeIf { it.connection.phase == Phase.IDENTITY_CHANGED }
                     ?.current?.takeIf { it.name == tv.name }
@@ -279,12 +285,13 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
                 store.save(paired)
                 log("Paired with ${tv.name}")
                 if (replaced != null && replaced.key != paired.key) store.forget(replaced.key)
-                closePairing()
-                _state.update { it.copy(isChoosingTv = false) }
+                val saved = store.saved.first()
+                closePairing { copy(saved = saved, currentKey = paired.key, connection = ConnectionState(), isChoosingTv = false) }
                 connect(paired)
             } catch (e: AtvException.WrongCode) {
+                if (pairing !== attempt) return@launch
                 log("Wrong code")
-                _state.update { it.copy(wrongCode = true) }
+                _state.update { it.copy(wrongCodes = it.wrongCodes + 1) }
             } catch (e: IOException) {
                 if (pairing !== attempt) return@launch
                 log("Pairing failed: ${e.describe()}")
@@ -312,20 +319,18 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     }
 
     /** Pairing again interrupts the connection, so an unfinished attempt has to bring it back. */
-    private suspend fun abandonPairing() {
-        closePairing()
+    private suspend fun abandonPairing(next: RemoteState.() -> RemoteState = { this }) {
+        closePairing(next)
         _state.value.current?.let(::connect)
     }
 
-    private suspend fun failPairing() {
-        abandonPairing()
-        _state.update { it.copy(isChoosingTv = true, pairingFailed = true) }
-    }
+    private suspend fun failPairing() = abandonPairing { copy(isChoosingTv = true, pairingFailed = true) }
 
-    private suspend fun closePairing() {
+    /** [next] is part of the same change, or another screen would show for a moment. */
+    private suspend fun closePairing(next: RemoteState.() -> RemoteState = { this }) {
         val old = pairing
         pairing = null
-        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCode = false) }
+        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCodes = 0).next() }
         withContext(Dispatchers.IO) { old?.close() }
     }
 
