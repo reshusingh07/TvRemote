@@ -9,7 +9,7 @@ import java.io.OutputStream
 
 private const val MAX_MESSAGE_BYTES = 1 shl 20
 
-/** Every message is prefixed with its length as a varint. Written in one call so it leaves in one packet. */
+/** Every message is prefixed with its length as a variant. Written in one call so it leaves in one packet. */
 internal fun <T> OutputStream.writeMessage(adapter: ProtoAdapter<T>, message: T) {
     val body = adapter.encode(message)
     val frame = ByteArrayOutputStream(body.size + 5)

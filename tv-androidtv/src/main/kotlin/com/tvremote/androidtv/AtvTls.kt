@@ -1,5 +1,10 @@
 package com.tvremote.androidtv
 
+import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -13,6 +18,7 @@ import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
+import kotlin.time.Duration
 
 const val REMOTE_PORT = 6466
 const val PAIRING_PORT = 6467
@@ -38,6 +44,18 @@ internal fun Socket.startTls(address: AtvAddress, port: Int, identity: ClientIde
     val context = SSLContext.getInstance("TLS")
     context.init(arrayOf(SingleKeyManager(identity)), arrayOf(PinnedTrustManager(expectedKey)), null)
     return context.socketFactory.createSocket(this, address.host, port, true) as SSLSocket
+}
+
+/** Notices a dead TV even while keys are being sent, which the TV never answers. */
+internal fun Socket.closeWhenUnacknowledged(limit: Duration) {
+    try {
+        ParcelFileDescriptor.fromSocket(this)?.use {
+            Os.setsockoptInt(it.fileDescriptor, OsConstants.IPPROTO_TCP, OsConstants.TCP_USER_TIMEOUT, limit.inWholeMilliseconds.toInt())
+        }
+    } catch (e: ErrnoException) {
+        // Not vital: without it, a dead TV is noticed once the user stops pressing keys.
+        Log.w("AtvTls", "No limit on unacknowledged data", e)
+    }
 }
 
 internal fun Throwable.causedByWrongKey(): Boolean =

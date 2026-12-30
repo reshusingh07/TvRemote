@@ -13,6 +13,7 @@ import com.tvremote.androidtv.proto.RemotePingResponse
 import com.tvremote.androidtv.proto.RemoteSetActive
 import java.io.IOException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
@@ -22,6 +23,7 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,7 +55,7 @@ class AtvSession(
     private val port: Int = REMOTE_PORT,
     /** For debugging only: messages can contain text from the TV's input fields. */
     private val onMessage: (String) -> Unit = {},
-    /** The TV pings every 5 seconds, so this much silence means it is gone. */
+    /** The TV pings once nothing was exchanged for 5 seconds, so this much silence from both sides means it is gone. */
     private val silenceLimit: Duration = 16.seconds,
 ) {
     private val _status = MutableStateFlow(AtvStatus())
@@ -66,7 +68,10 @@ class AtvSession(
     @Volatile
     private var lastHeardAt: Long? = null
 
-    /** Null before the first message. The TV pings every 5 seconds, so more than that hints at a lost connection. */
+    @Volatile
+    private var lastExchangeAt = 0L
+
+    /** Null before the first message. Normally long while keys are sent: the TV answers none and pings only when idle. */
     val silence: Duration? get() = lastHeardAt?.let { (System.nanoTime() - it).nanoseconds }
 
     @Volatile
@@ -90,14 +95,22 @@ class AtvSession(
                 val tls = plain.startTls(address, port, identity, tvKey).also { socket = it }
                 tls.soTimeout = silenceLimit.inWholeMilliseconds.toInt()
                 tls.startHandshake()
+                tls.soTimeout = 0
+                plain.closeWhenUnacknowledged(silenceLimit)
+                lastExchangeAt = System.nanoTime()
+                this@coroutineScope.launch { failWhenSilent() }
 
                 val queue = Channel<RemoteMessage>(Channel.BUFFERED)
                 this@coroutineScope.launch(Dispatchers.IO) {
-                    for (message in queue) tls.outputStream.writeMessage(RemoteMessage.ADAPTER, message)
+                    for (message in queue) {
+                        tls.outputStream.writeMessage(RemoteMessage.ADAPTER, message)
+                        lastExchangeAt = System.nanoTime()
+                    }
                 }
                 while (true) {
                     val message = tls.inputStream.readMessage(RemoteMessage.ADAPTER)
                     lastHeardAt = System.nanoTime()
+                    lastExchangeAt = System.nanoTime()
                     if (message.remote_ping_request == null) onMessage(message.toString()) else pings++
                     handle(message)?.let { queue.send(it) }
                     if (message.remote_start != null) {
@@ -118,6 +131,14 @@ class AtvSession(
             outbox = null
             _status.update { AtvStatus(model = it.model) }
             currentCoroutineContext().job.cancelChildren()
+        }
+    }
+
+    private suspend fun failWhenSilent(): Nothing {
+        while (true) {
+            val left = silenceLimit - (System.nanoTime() - lastExchangeAt).nanoseconds
+            if (left <= Duration.ZERO) throw SocketTimeoutException("The TV went silent")
+            delay(left)
         }
     }
 

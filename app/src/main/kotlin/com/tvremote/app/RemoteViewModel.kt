@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.os.SystemClock
 import android.util.Log
-import android.view.KeyEvent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tvremote.androidtv.AtvAddress
@@ -25,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,30 +35,41 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
-data class PocState(
-    val saved: List<SavedTv> = emptyList(),
+internal data class RemoteState(
+    /** Null until the storage has been read. */
+    val saved: Saved? = null,
     val nearby: List<DiscoveredTv> = emptyList(),
-    val searchAsked: Boolean = false,
+    val isChoosingTv: Boolean = false,
+    /** The TV asked to pair, whether or not it is showing its code yet. */
+    val pairingWith: DiscoveredTv? = null,
     val awaitingCode: Boolean = false,
     val wrongCode: Boolean = false,
-    val current: SavedTv? = null,
+    val pairingFailed: Boolean = false,
+    val currentKey: String? = null,
     val connection: ConnectionState = ConnectionState(),
-    val log: List<String> = emptyList(),
-)
+) {
+    val current: SavedTv? get() = saved?.tvs?.let { tvs -> tvs.find { it.key == currentKey } ?: tvs.firstOrNull() }
+}
 
-class PocViewModel(application: Application) : AndroidViewModel(application) {
-    private val _state = MutableStateFlow(PocState())
-    val state: StateFlow<PocState> = _state.asStateFlow()
+internal enum class Screen { WELCOME, CHOOSE_TV, ENTER_CODE, REMOTE }
+
+/** Null while the storage is still being read, so that Welcome does not flash by on every start. */
+internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
+    state.saved == null -> null
+    !isAllowed -> Screen.WELCOME
+    state.awaitingCode -> Screen.ENTER_CODE
+    state.isChoosingTv -> Screen.CHOOSE_TV
+    state.saved.tvs.isEmpty() -> Screen.WELCOME
+    else -> Screen.REMOTE
+}
+
+internal class RemoteViewModel(application: Application) : AndroidViewModel(application) {
+    private val _state = MutableStateFlow(RemoteState())
+    val state: StateFlow<RemoteState> = _state.asStateFlow()
 
     private val isDebugBuild = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val store = SavedTvStore(application.savedTvFile)
-    private val savedTvs = store.tvs.catch {
-        if (it !is IOException) throw it
-        log("Saved TVs cannot be read: ${it.describe()}")
-        emit(emptyList())
-    }
     private val identity = viewModelScope.async(Dispatchers.IO) {
         val start = SystemClock.elapsedRealtime()
         loadKeystoreIdentity().also { log("Identity ready in ${SystemClock.elapsedRealtime() - start} ms") }
@@ -73,10 +82,15 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var connection: TvConnection? = null
     private var pairing: AtvPairing? = null
-    private var pairingTv: DiscoveredTv? = null
 
     init {
-        viewModelScope.launch { savedTvs.collect { saved -> _state.update { it.copy(saved = saved) } } }
+        viewModelScope.launch {
+            store.saved.catch {
+                if (it !is IOException) throw it
+                log("Saved TVs cannot be read: ${it.describe()}")
+                emit(Saved())
+            }.collect { saved -> _state.update { it.copy(saved = saved) } }
+        }
     }
 
     /** Connects to the last used TV. Only runs while the app is open, to save battery. */
@@ -91,12 +105,12 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             launch {
-                _state.map { it.connection.phase != Phase.CONNECTED || it.searchAsked }
+                _state.map { it.connection.phase != Phase.CONNECTED || it.isChoosingTv }
                     .distinctUntilChanged()
                     .collectLatest { needed -> if (needed) search() }
             }
-            val last = savedTvs.first().firstOrNull()
-            if (last != null && pairing == null) connect(last)
+            _state.first { it.saved != null }
+            _state.value.current?.let { if (_state.value.pairingWith == null) connect(it) }
         }
     }
 
@@ -105,7 +119,26 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
         connecting?.cancel()
     }
 
-    fun searchForMore() = _state.update { it.copy(searchAsked = true) }
+    fun chooseTv() = _state.update { it.copy(isChoosingTv = true, pairingFailed = false) }
+
+    fun stopChoosing() {
+        _state.update { it.copy(isChoosingTv = false) }
+        if (_state.value.pairingWith != null) cancelPairing()
+    }
+
+    /** A TV that is already paired only needs connecting. */
+    fun choose(tv: DiscoveredTv) {
+        val known = _state.value.saved?.tvs?.find { it.name == tv.name && it.host == tv.host }
+        if (known == null) return pair(tv)
+        _state.update { it.copy(isChoosingTv = false) }
+        connect(known)
+    }
+
+    fun connectTo(address: String) {
+        // Some keyboards only offer a decimal comma.
+        val host = address.trim().replace(',', '.')
+        choose(_state.value.nearby.find { it.host == host } ?: DiscoveredTv(host, host, network = null))
+    }
 
     private suspend fun search() {
         log("Searching")
@@ -142,12 +175,9 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
             onConnected = { location ->
                 val now = SystemClock.elapsedRealtime()
                 log("Connected in ${now - startedAt} ms, ${now - openedAt} ms after opening the app")
-                _state.update { it.copy(searchAsked = false) }
-                try {
-                    store.save(tv.copy(name = location.name, host = location.host))
-                } catch (e: IOException) {
-                    log("TV address not saved: ${e.describe()}")
-                }
+                // A TV added by address gets its own name once the search has seen it.
+                val name = _state.value.nearby.find { it.host == location.host }?.name ?: location.name
+                store("save the TV address") { save(tv.copy(name = name, host = location.host)) }
             },
             onLost = { session, cause ->
                 val after = SystemClock.elapsedRealtime() - startedAt
@@ -158,7 +188,7 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
         val watcher = viewModelScope.launch {
             next.state.collect { now ->
                 if (now.phase != _state.value.connection.phase) log("State: ${now.phase}")
-                _state.update { it.copy(current = tv, connection = now) }
+                _state.update { it.copy(currentKey = tv.key, connection = now) }
             }
         }
         try {
@@ -170,36 +200,64 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun disconnect() {
-        connecting?.cancel()
-    }
-
     fun forget(tv: SavedTv) {
-        if (_state.value.current?.key == tv.key) disconnect()
         viewModelScope.launch {
-            try {
-                store.forget(tv.key)
-                log("Forgot ${tv.name}")
-            } catch (e: IOException) {
-                log("Could not forget ${tv.name}: ${e.describe()}")
-            }
+            val wasCurrent = _state.value.current?.key == tv.key
+            // Joined, because a connection that is just starting would save the TV again.
+            if (wasCurrent) connecting?.cancelAndJoin()
+            store("forget ${tv.name}") { forget(tv.key) }
+            if (wasCurrent) _state.value.saved?.tvs?.find { it.key != tv.key }?.let(::connect)
         }
     }
 
-    fun pair(tv: DiscoveredTv) {
+    /** An empty label brings back the TV's own name. */
+    fun rename(tv: SavedTv, label: String) {
+        viewModelScope.launch { store("rename ${tv.name}") { rename(tv.key, label.trim()) } }
+    }
+
+    fun editShortcuts(edit: (List<Shortcut>) -> List<Shortcut>) {
+        viewModelScope.launch { store("save the shortcuts") { editShortcuts(edit) } }
+    }
+
+    fun useSwipePad(isSwipePad: Boolean) {
+        viewModelScope.launch { store("save the pad choice") { useSwipePad(isSwipePad) } }
+    }
+
+    private suspend fun store(what: String, change: suspend SavedTvStore.() -> Unit) {
+        try {
+            store.change()
+        } catch (e: IOException) {
+            log("Could not $what: ${e.describe()}")
+        }
+    }
+
+    /** After a reset the TV may have a new address, so the search result comes first. */
+    fun pairAgain() {
+        val tv = _state.value.current ?: return
+        val named = _state.value.nearby.filter { it.name == tv.name }
+        pair(named.find { it.host == tv.host } ?: named.firstOrNull() ?: DiscoveredTv(tv.name, tv.host, network = null))
+    }
+
+    private fun pair(tv: DiscoveredTv) {
+        if (_state.value.pairingWith != null) return
         connecting?.cancel()
+        _state.update { it.copy(pairingWith = tv, pairingFailed = false) }
         viewModelScope.launch {
-            closePairing()
+            var attempt: AtvPairing? = null
             try {
-                val attempt = AtvPairing(tv.address(), identity.await())
+                val identity = identity.await()
+                if (_state.value.pairingWith !== tv) return@launch
+                attempt = AtvPairing(tv.address(), identity)
                 pairing = attempt
-                pairingTv = tv
                 attempt.start("TV Remote PoC")
+                if (pairing !== attempt) return@launch
                 log("The TV is showing a code")
                 _state.update { it.copy(awaitingCode = true) }
             } catch (e: IOException) {
+                // Closing the socket is how a pairing is cancelled, so that is not a failure to report.
+                if (pairing !== attempt) return@launch
                 log("Pairing failed to start: ${e.describe()}")
-                abandonPairing()
+                failPairing()
             }
         }
     }
@@ -210,62 +268,42 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submitCode(code: String) {
         val attempt = pairing ?: return
-        val tv = pairingTv ?: return
+        val tv = _state.value.pairingWith ?: return
         log("Sending code")
         _state.update { it.copy(wrongCode = false) }
         viewModelScope.launch {
             try {
-                val paired = SavedTv(attempt.finish(code.trim()), tv.name, tv.host)
+                val replaced = _state.value.takeIf { it.connection.phase == Phase.IDENTITY_CHANGED }
+                    ?.current?.takeIf { it.name == tv.name }
+                val paired = SavedTv(attempt.finish(code), tv.name, tv.host, replaced?.label.orEmpty())
                 store.save(paired)
                 log("Paired with ${tv.name}")
-                val replaced = _state.value.takeIf { it.connection.phase == Phase.IDENTITY_CHANGED }?.current
-                if (replaced?.name == tv.name) store.forget(replaced.key)
+                if (replaced != null && replaced.key != paired.key) store.forget(replaced.key)
                 closePairing()
+                _state.update { it.copy(isChoosingTv = false) }
                 connect(paired)
             } catch (e: AtvException.WrongCode) {
                 log("Wrong code")
                 _state.update { it.copy(wrongCode = true) }
             } catch (e: IOException) {
+                if (pairing !== attempt) return@launch
                 log("Pairing failed: ${e.describe()}")
-                abandonPairing()
+                failPairing()
             }
         }
     }
 
-    fun key(keyCode: Int) {
-        if (!send { sendKey(keyCode) }) log("Not connected, key dropped")
-    }
+    /** Each of these is false when the TV did not get the command. */
+    fun key(keyCode: Int): Boolean = send("key") { sendKey(keyCode) }
 
-    fun type(text: String) {
-        if (text.isNotEmpty() && !send { sendText(text) }) log("Not connected, text dropped")
-    }
+    fun type(text: String): Boolean = send("text") { sendText(text) }
 
-    fun open(link: String) {
-        if (link.isBlank()) {
-            log("Enter a link first")
-            return
-        }
-        if (!send { openLink(link) }) log("Not connected, link dropped")
-    }
+    fun open(link: String): Boolean = send("link") { openLink(link) }
 
-    private fun send(command: AtvSession.() -> Boolean): Boolean = connection?.send(command) == true
-
-    /** Times volume key → volume report, the only command this TV protocol answers. Ends at the starting volume. */
-    fun measureDelay() {
-        val connection = connection ?: return
-        viewModelScope.launch {
-            val times = mutableListOf<Long>()
-            repeat(20) { step ->
-                val before = connection.state.value.status.volume
-                val start = SystemClock.elapsedRealtimeNanos()
-                key(if (step % 2 == 0) KeyEvent.KEYCODE_VOLUME_UP else KeyEvent.KEYCODE_VOLUME_DOWN)
-                withTimeoutOrNull(2_000) { connection.state.first { it.status.volume != before } }
-                    ?.let { times += (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000 }
-                delay(150)
-            }
-            val sorted = times.sorted()
-            log("Delay: ${sorted.size}/20 answered, p50 ${sorted.getOrNull(sorted.size / 2)} ms, max ${sorted.lastOrNull()} ms, all $times")
-        }
+    private fun send(what: String, command: AtvSession.() -> Boolean): Boolean {
+        val isSent = connection?.send(command) == true
+        if (!isSent) log("Not connected, $what dropped")
+        return isSent
     }
 
     override fun onCleared() {
@@ -276,15 +314,18 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
     /** Pairing again interrupts the connection, so an unfinished attempt has to bring it back. */
     private suspend fun abandonPairing() {
         closePairing()
-        val state = _state.value
-        state.saved.find { it.key == state.current?.key }?.let(::connect)
+        _state.value.current?.let(::connect)
+    }
+
+    private suspend fun failPairing() {
+        abandonPairing()
+        _state.update { it.copy(isChoosingTv = true, pairingFailed = true) }
     }
 
     private suspend fun closePairing() {
         val old = pairing
         pairing = null
-        pairingTv = null
-        _state.update { it.copy(awaitingCode = false, wrongCode = false) }
+        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCode = false) }
         withContext(Dispatchers.IO) { old?.close() }
     }
 
@@ -294,7 +335,6 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
         generateSequence(this) { it.cause }.joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
 
     private fun log(line: String) {
-        if (isDebugBuild) Log.i("TvRemotePoc", line)
-        _state.update { it.copy(log = (listOf(line) + it.log).take(40)) }
+        if (isDebugBuild) Log.i("TvRemote", line)
     }
 }
