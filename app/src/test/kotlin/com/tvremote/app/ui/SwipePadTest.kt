@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import com.tvremote.androidtv.AtvStatus
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.Phase
-import com.tvremote.app.readyShortcuts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -45,7 +44,6 @@ class SwipePadTest {
                 tvName = "TV",
                 connection = ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = true)),
                 padMode = padMode,
-                shortcuts = readyShortcuts.take(3),
                 isPairing = false,
                 actions = RemoteActions(
                     onKey = { code, isRepeat ->
@@ -236,7 +234,7 @@ class SwipePadTest {
     }
 
     @Test
-    @Config(qualifiers = "w360dp-h480dp-port-480dpi")
+    @Config(qualifiers = "w360dp-h440dp-port-480dpi")
     fun `swiping up on a short phone does not scroll the page`() {
         showPad()
         val scrolls = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)

@@ -1,26 +1,20 @@
 package com.tvremote.app.ui
 
-import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.tvremote.androidtv.ConnectionState
+import com.tvremote.androidtv.DiscoveredTv
 import com.tvremote.androidtv.Phase
 import com.tvremote.androidtv.SavedTv
-import com.tvremote.app.Shortcut
-import com.tvremote.app.readyShortcuts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -50,42 +44,11 @@ class SheetsTest {
     }
 
     @Test
-    fun `text stays until the TV got it, for the button and for the keyboard`() {
-        var tvListens = false
-        show {
-            KeyboardSheet(
-                onSend = {
-                    events += it
-                    tvListens
-                },
-                onKey = { _, _ -> true },
-            )
-        }
-        rule.onNodeWithText("Send").assertIsNotEnabled()
-        rule.onNodeWithText("Text").performTextInput("lofi")
-        tap("Send")
-        rule.onNodeWithText("lofi").assertExists()
-
-        tvListens = true
-        rule.onNodeWithText("lofi").performImeAction()
-        rule.waitForIdle()
-        rule.onNodeWithText("lofi").assertDoesNotExist()
-        assertEquals(listOf("lofi", "lofi"), events)
-    }
-
-    @Test
-    fun `delete removes a letter on the TV`() {
-        val codes = mutableListOf<Int>()
-        show { KeyboardSheet(onSend = { true }, onKey = { code, _ -> codes.add(code) }) }
-        tap("Delete on TV")
-        assertEquals(listOf(KeyEvent.KEYCODE_DEL), codes)
-    }
-
-    @Test
     fun `each TV row acts on its own TV`() {
         show {
             TvsSheet(
                 tvs = listOf(living, bedroom),
+                nearby = emptyList(),
                 currentKey = living.key,
                 connection = ConnectionState(Phase.CONNECTED),
                 onChoose = { events += "choose ${it.key}" },
@@ -111,36 +74,17 @@ class SheetsTest {
     }
 
     @Test
-    fun `shortcuts can be moved, removed and added`() {
-        val (youTube, netflix, prime) = readyShortcuts
-        var shortcuts by mutableStateOf(listOf(youTube, netflix, prime))
-        show { ShortcutsSheet(shortcuts, onEdit = { shortcuts = it(shortcuts) }) }
+    fun `the list says which other TV is around, and never mixes up two with the same name`() {
+        val (left, right) = listOf(SavedTv("l", "R3G", "10.0.0.3"), SavedTv("r", "R3G", "10.0.0.4"))
+        var nearby by mutableStateOf(emptyList<DiscoveredTv>())
+        show { TvsSheet(listOf(living.copy(name = "Den"), bedroom, left, right), nearby, "a", ConnectionState(Phase.CONNECTED), {}, {}, {}, {}, {}) }
+        rule.onNodeWithText("Tap to connect").assertExists()
+        rule.onNodeWithText("10.0.0.3").assertExists()
 
-        rule.onNodeWithContentDescription("Move YouTube up").assertIsNotEnabled()
-        rule.onNodeWithContentDescription("Move Prime Video down").assertIsNotEnabled()
-        tapIcon("Move YouTube down")
-        assertEquals(listOf(netflix, youTube, prime), shortcuts)
-        tapIcon("Move Prime Video up")
-        assertEquals(listOf(netflix, prime, youTube), shortcuts)
-        tapIcon("Remove Netflix")
-        assertEquals(listOf(prime, youTube), shortcuts)
-        rule.onNodeWithText("Spotify").performScrollTo()
-        tap("Spotify")
-        assertEquals(listOf("Prime Video", "YouTube", "Spotify"), shortcuts.map { it.name })
-    }
-
-    @Test
-    fun `an own link needs a name and a link, and is completed`() {
-        var shortcuts by mutableStateOf(emptyList<Shortcut>())
-        show { ShortcutsSheet(shortcuts, onEdit = { shortcuts = it(shortcuts) }) }
-
-        rule.onNodeWithText("Name").performScrollTo().performTextInput("Arte")
-        rule.onNodeWithText("Add").assertIsNotEnabled()
-        rule.onNodeWithText("Link").performScrollTo().performTextInput("arte.tv")
-        rule.onNodeWithText("Add").performScrollTo().assertIsEnabled()
-        tap("Add")
-        assertEquals(listOf(Shortcut("Arte", "https://arte.tv")), shortcuts)
-        rule.onNodeWithText("arte.tv").assertDoesNotExist()
+        nearby = listOf(DiscoveredTv("Bedroom", "10.0.0.9", null), DiscoveredTv("R3G", right.host, null))
+        rule.onNodeWithText("On your Wi-Fi").assertExists()
+        rule.onNodeWithText("10.0.0.3").assertExists()
+        rule.onNodeWithText("On your Wi-Fi, 10.0.0.4").assertExists()
     }
 
     @Test

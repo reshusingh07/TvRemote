@@ -1,10 +1,7 @@
 package com.tvremote.androidtv
 
 import android.net.Network
-import com.tvremote.androidtv.proto.RemoteConfigure
 import com.tvremote.androidtv.proto.RemoteMessage
-import com.tvremote.androidtv.proto.RemoteSetActive
-import com.tvremote.androidtv.proto.RemoteStart
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -28,7 +25,7 @@ import kotlinx.coroutines.withTimeout
 import sun.misc.Unsafe
 
 class TvConnectionTest {
-    private val livingKey = TestIdentity.tv.certificate.keyFingerprint()
+    private val livingKey = TestIdentity.tv.fingerprint
     private val closedPort = ServerSocket(0).use { it.localPort }
 
     /** Hosts are labels here; every fake TV listens on localhost. */
@@ -56,14 +53,6 @@ class TvConnectionTest {
         onConnected = onConnected,
         retryDelay = retryDelay,
     )
-
-    private fun FakeTv.Peer.greet() {
-        write(RemoteMessage.ADAPTER, RemoteMessage(remote_configure = RemoteConfigure(features = 639)))
-        read(RemoteMessage.ADAPTER)
-        write(RemoteMessage.ADAPTER, RemoteMessage(remote_set_active = RemoteSetActive()))
-        read(RemoteMessage.ADAPTER)
-        write(RemoteMessage.ADAPTER, RemoteMessage(remote_start = RemoteStart(started = true)))
-    }
 
     private fun FakeTv.Peer.stayConnected() {
         greet()
@@ -177,6 +166,41 @@ class TvConnectionTest {
                     connection.reaches(Phase.CONNECTED)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `finds a TV that got a new name and a new address, and again after losing it`() {
+        val hangUp = CountDownLatch(1)
+        FakeTv(TestIdentity.phone) { stayConnected() }.use { other ->
+            FakeTv {
+                greet()
+                hangUp.await()
+            }.use { living ->
+                ports += mapOf("other" to other.port, "new" to living.port)
+                nearby = listOf(found("Bedroom", "other"), found("Den", "new"))
+                val reported = CopyOnWriteArrayList<String>()
+                val connection = connection(onConnected = { reported += it.name })
+                running(connection) {
+                    connection.reaches(Phase.CONNECTED)
+                    assertEquals(listOf("saved", "saved", "saved"), tried.take(3))
+                    assertEquals(1, tried.count { it == "other" })
+                    tried.clear()
+                    hangUp.countDown()
+                    withTimeout(5.seconds) { while (reported.size < 2) delay(5) }
+                    assertEquals("new", tried.first())
+                    assertEquals("Den", reported.last())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `other TVs are left alone while the right one is in sight`() {
+        nearby = listOf(found("Living", "saved"), found("Bedroom", "other"))
+        running(connection()) {
+            withTimeout(5.seconds) { while (tried.size < 8) delay(5) }
+            assertEquals(setOf("saved"), tried.toSet())
         }
     }
 

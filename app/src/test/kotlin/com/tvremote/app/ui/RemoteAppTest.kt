@@ -1,6 +1,11 @@
 package com.tvremote.app.ui
 
 import android.app.Application
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,20 +17,24 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.tvremote.androidtv.AtvStatus
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.DiscoveredTv
 import com.tvremote.androidtv.Phase
 import com.tvremote.androidtv.SavedTv
+import com.tvremote.androidtv.TextBox
 import com.tvremote.app.RemoteState
 import com.tvremote.app.RemoteViewModel
 import com.tvremote.app.Saved
+import com.tvremote.app.Voice
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 class RemoteAppTest {
@@ -41,14 +50,27 @@ class RemoteAppTest {
         connection = ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = true)),
     )
 
+    private val withVoice = paired.copy(connection = ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = true, features = 623)))
+
     private var state by mutableStateOf(noTvs)
     private var asked = 0
+    private var settingsOpened = 0
+    private var isMicAllowed = false
+    private val permissions = object : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                dispatchResult(requestCode, isMicAllowed)
+            }
+        }
+    }
     private val viewModel by lazy { RemoteViewModel(ApplicationProvider.getApplicationContext<Application>()) }
 
     private fun showApp(first: RemoteState, isAllowed: Boolean = true, isDenied: Boolean = false) {
         state = first
         rule.setContent {
-            RemoteApp(state, viewModel, isAllowed, isDenied, onAskPermission = { asked++ }, onOpenSettings = {})
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides permissions) {
+                RemoteApp(state, viewModel, isAllowed, isDenied, onAskPermission = { asked++ }, onOpenSettings = { settingsOpened++ })
+            }
         }
     }
 
@@ -78,9 +100,9 @@ class RemoteAppTest {
     fun `the remote says what is wrong and what to do`() {
         showApp(paired)
         for ((connection, text) in listOf(
-            ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = false)) to "Asleep. Press power to wake it.",
+            ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = false)) to "Asleep",
             ConnectionState(Phase.CONNECTING) to "Connecting…",
-            ConnectionState(Phase.RECONNECTING) to "Connection lost. Reconnecting…",
+            ConnectionState(Phase.RECONNECTING) to "Reconnecting…",
             ConnectionState(Phase.UNREACHABLE) to "No answer",
             ConnectionState(Phase.PAIR_AGAIN) to "Pair with Living Room again",
             ConnectionState(Phase.IDENTITY_CHANGED) to "Is this still your TV?",
@@ -118,6 +140,38 @@ class RemoteAppTest {
     }
 
     @Test
+    fun `a paired TV shows its own name and that it is paired`() {
+        val bedroom = SavedTv("b", nearby.name, nearby.host, label = "Kids")
+        showApp(noTvs.copy(saved = Saved(listOf(tv, bedroom)), isChoosingTv = true, nearby = listOf(nearby, nearby.copy(host = "10.0.0.3"))))
+        assertShows("Kids")
+        assertShows("Paired. Tap to connect")
+        assertShows("10.0.0.3")
+    }
+
+    @Test
+    fun `a TV shows its address as long as another one has the same name`() {
+        val twin = tv.copy(key = "b", host = "10.0.0.2")
+        showApp(paired)
+        rule.onNodeWithText(tv.host).assertDoesNotExist()
+        state = paired.copy(saved = Saved(listOf(tv, twin)), currentKey = twin.key)
+        assertShows(twin.host)
+        state = state.copy(saved = Saved(listOf(tv, twin.copy(label = "Left TV"))))
+        assertShows("Left TV")
+        rule.onNodeWithText(twin.host).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the search runs while the list of TVs is open`() {
+        showApp(paired)
+        rule.onNodeWithText("Living Room").performClick()
+        rule.waitForIdle()
+        assertEquals(true, viewModel.state.value.isListOpen)
+        state = noTvs
+        rule.waitForIdle()
+        assertEquals(false, viewModel.state.value.isListOpen)
+    }
+
+    @Test
     fun `after a refusal only Settings can help`() {
         showApp(noTvs, isAllowed = false, isDenied = true)
         assertShows("Open Settings")
@@ -152,16 +206,73 @@ class RemoteAppTest {
     }
 
     @Test
-    fun `each button opens its panel, and leaving the remote closes it`() {
+    fun `the keyboard opens and closes with the text box on the TV`() {
+        fun box(text: String, label: String = "Search") =
+            paired.copy(connection = ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = true, textBox = TextBox(1, label, text))))
         showApp(paired)
-        for ((open, title) in listOf("Keyboard" to "Type on the TV", "Edit shortcuts" to "Shortcuts")) {
-            tapIcon(open)
-            assertShows(title)
-            state = noTvs
-            rule.waitForIdle()
-            state = paired
-            rule.onNodeWithText(title).assertDoesNotExist()
+        rule.onNodeWithText("Open keyboard").assertDoesNotExist()
+        state = box("lofi")
+        assertShows("lofi")
+        rule.onNodeWithText("Switch to navigation").performClick()
+        state = box("lofi girl")
+        rule.onNodeWithText("lofi girl").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Home").assertExists()
+        rule.onNodeWithText("Open keyboard").performClick()
+        assertShows("lofi girl")
+        rule.onNodeWithText("Switch to navigation").performClick()
+        state = box("me@example.com", label = "Email")
+        assertShows("me@example.com")
+        state = paired
+        rule.onNodeWithText("Switch to navigation").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Home").assertExists()
+    }
+
+    @Test
+    fun `a refused microphone leads to Settings`() {
+        showApp(withVoice)
+        tapIcon("Voice search")
+        assertShows("Allow the microphone")
+        rule.onNodeWithText("Open Settings").performClick()
+        rule.waitForIdle()
+        assertEquals(1, settingsOpened)
+        rule.onNodeWithText("Allow the microphone").assertDoesNotExist()
+        assertEquals(Voice.OFF, viewModel.state.value.voice)
+    }
+
+    @Test
+    fun `an allowed microphone starts voice and a failure is told`() {
+        isMicAllowed = true
+        showApp(withVoice)
+        tapIcon("Voice search")
+        // The view model of this test is not connected.
+        assertEquals(Voice.FAILED, viewModel.state.value.voice)
+        state = withVoice.copy(voice = Voice.FAILED)
+        rule.waitForIdle()
+        assertEquals("Voice search didn’t start. Try again.", ShadowToast.getTextOfLatestToast())
+        assertEquals(Voice.OFF, viewModel.state.value.voice)
+    }
+
+    @Test
+    fun `the lit microphone stays in sight when a text box opens`() {
+        val status = withVoice.connection.status.copy(textBox = TextBox(1, "Search", "lofi"))
+        showApp(withVoice.copy(connection = ConnectionState(Phase.CONNECTED, status), voice = Voice.LISTENING))
+        for ((voice, description) in listOf(Voice.LISTENING to "Listening", Voice.PROCESSING to "Processing", Voice.DONE to "Done", Voice.STARTING to "Starting")) {
+            state = state.copy(voice = voice)
+            rule.onNode(hasStateDescription(description)).assertExists()
         }
+        state = state.copy(voice = Voice.OFF)
+        assertShows("lofi")
+    }
+
+    @Test
+    fun `the name opens the list of TVs, and leaving the remote closes it`() {
+        showApp(paired)
+        rule.onNodeWithText("Living Room").performClick()
+        assertShows("Select a device")
+        state = noTvs
+        rule.waitForIdle()
+        state = paired
+        rule.onNodeWithText("Select a device").assertDoesNotExist()
         rule.onNodeWithText("Living Room").performClick()
         assertShows("Select a device")
         assertShows("Add a TV")

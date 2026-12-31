@@ -5,7 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -34,7 +36,10 @@ class HeaderTest {
                 onPadMode = { padMode = it },
                 onSwitchTv = { events += "switch" },
                 onRetry = { events += "connect" },
-                onDisconnect = { events += "disconnect" },
+                onDisconnect = {
+                    events += "disconnect"
+                    phase = Phase.IDLE
+                },
             )
             Header("Living Room", ConnectionState(phase, AtvStatus(ready = true, poweredOn = true)), padMode, actions)
         }
@@ -66,9 +71,38 @@ class HeaderTest {
         showHeader()
         choose("Select device")
         choose("Disconnect")
-        phase = Phase.IDLE
         choose("Connect")
         assertEquals(listOf("switch", "disconnect", "connect"), events)
+    }
+
+    @Test
+    fun `a second tap while the menu closes does nothing`() {
+        showHeader()
+        openMenu()
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        val row = rule.onNode(hasText("Disconnect") or hasText("Connect"))
+        row.performClick()
+        rule.mainClock.advanceTimeBy(50)
+        row.assertTextEquals("Disconnect").performClick()
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithText("Disconnect").assertDoesNotExist()
+        assertEquals(listOf("disconnect"), events)
+    }
+
+    @Test
+    fun `the menu can be opened again while it closes`() {
+        showHeader()
+        openMenu()
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("D-pad control").performClick()
+        rule.mainClock.advanceTimeBy(50)
+        openMenu()
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithText("D-pad control").assertIsSelected()
+        rule.onNodeWithText("Swipe control").performClick().assertDoesNotExist()
+        assertEquals(PadMode.SWIPE, padMode)
     }
 
     @Test
@@ -87,7 +121,7 @@ class HeaderTest {
         rule.onNode(hasStateDescription("Connected")).assertExists()
         rule.onNodeWithText("Connected").assertDoesNotExist()
         phase = Phase.RECONNECTING
-        rule.onNode(hasStateDescription("Connection lost. Reconnecting…")).assertExists()
-        rule.onNodeWithText("Connection lost. Reconnecting…").assertExists()
+        rule.onNode(hasStateDescription("Reconnecting…")).assertExists()
+        rule.onNodeWithText("Reconnecting…").assertExists()
     }
 }

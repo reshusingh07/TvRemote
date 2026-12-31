@@ -4,12 +4,13 @@ package app;
 
 option java_package = "com.tvremote.app.proto";
 
-// Most recently used first.
 message SavedTvList {
   repeated SavedTvRecord tvs = 1;
-  // Missing until the user edits the ready-made shortcuts.
-  ShortcutList shortcuts = 2;
+  // Was the list of shortcuts, when it could be edited.
+  reserved 2;
   bool swipe_pad = 3;
+  // Key of a TV. Missing in older files, which have the last used TV first.
+  string last_used = 4;
 }
 
 message SavedTvRecord {
@@ -17,13 +18,4 @@ message SavedTvRecord {
   string name = 2;
   string host = 3;
   string label = 4;
-}
-
-message ShortcutList {
-  repeated ShortcutRecord items = 1;
-}
-
-message ShortcutRecord {
-  string name = 1;
-  string link = 2;
 }

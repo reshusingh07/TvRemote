@@ -2,9 +2,11 @@ package com.tvremote.app.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -41,11 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -89,9 +92,10 @@ internal fun pressEffect(
 /**
  * A press on the TV. Holding sends more presses instead of one long one, so losing the connection halfway
  * cannot leave a key stuck down on the TV. [onPress] returns false when the TV did not get it, which ends the repeating.
+ * With an [inset] the key looks smaller than the area that reacts to a touch.
  */
 @Composable
-internal fun Modifier.pressable(repeats: Boolean, effect: PressEffect, onPress: (isRepeat: Boolean) -> Boolean): Modifier {
+internal fun Modifier.pressable(repeats: Boolean, effect: PressEffect, inset: Dp = RemoteDimens.none, onPress: (isRepeat: Boolean) -> Boolean): Modifier {
     val interactions = remember { MutableInteractionSource() }
     val isPressed by interactions.collectIsPressedAsState()
     var isHeld by remember { mutableStateOf(false) }
@@ -104,17 +108,17 @@ internal fun Modifier.pressable(repeats: Boolean, effect: PressEffect, onPress: 
     }
     return combinedClickable(
         interactionSource = interactions,
-        indication = effect,
+        indication = null,
         role = Role.Button,
         hapticFeedbackEnabled = false,
         onLongClick = if (repeats) ({ isHeld = latestOnPress(false) }) else null,
         onClick = { latestOnPress(false) },
-    )
+    ).padding(inset).indication(interactions, effect)
 }
 
 @Composable
 internal fun Modifier.keySurface(shape: Shape, color: Color = MaterialTheme.colorScheme.surfaceContainer): Modifier =
-    background(color, shape).border(RemoteDimens.edge, PadColors.edge, shape)
+    background(color, shape)
 
 @Composable
 internal fun RemoteKey(
@@ -126,44 +130,18 @@ internal fun RemoteKey(
     color: Color = MaterialTheme.colorScheme.surfaceContainer,
     tint: Color = contentColorFor(color),
     iconSize: Dp = RemoteDimens.keyIcon,
+    inset: Dp = RemoteDimens.none,
+    repeats: Boolean = false,
 ) {
     Box(
         modifier
             .heightIn(min = RemoteDimens.touchTarget)
             .clip(shape)
-            .pressable(repeats = false, pressEffect(shape, light = tint.copy(alpha = LIGHT_ALPHA)), onPress)
+            .pressable(repeats, pressEffect(shape, light = tint.copy(alpha = LIGHT_ALPHA)), inset, onPress)
             .keySurface(shape, color),
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), stringResource(label), Modifier.size(iconSize), tint)
-    }
-}
-
-@Composable
-internal fun LabeledKey(
-    @DrawableRes icon: Int,
-    @StringRes label: Int,
-    onPress: (isRepeat: Boolean) -> Boolean,
-    modifier: Modifier = Modifier,
-    repeats: Boolean = false,
-) {
-    val shape = RoundedCornerShape(RemoteDimens.keyCorner)
-    Box(
-        modifier
-            .heightIn(min = RemoteDimens.keyHeight)
-            .clip(shape)
-            .pressable(repeats, pressEffect(shape), onPress)
-            .keySurface(shape, MaterialTheme.colorScheme.surfaceContainerHigh),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            Modifier.padding(horizontal = RemoteDimens.gap),
-            horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(painterResource(icon), contentDescription = null)
-            Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
-        }
     }
 }
 
@@ -178,72 +156,34 @@ internal fun FittingLabel(text: String, style: TextStyle, modifier: Modifier = M
     maxLines = 1,
 )
 
-internal class RockerEnd(
-    @param:DrawableRes val icon: Int,
-    @param:StringRes val label: Int,
-    val onPress: (isRepeat: Boolean) -> Boolean,
-)
-
-/** Two keys that repeat while held, in one body with [content] in the middle. Each key is half of it, also below [content]. */
-@Composable
-internal fun Rocker(up: RockerEnd, down: RockerEnd, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(RemoteDimens.rockerCorner)
-    Box(modifier.heightIn(min = RemoteDimens.keyHeight).clip(shape).keySurface(shape), contentAlignment = Alignment.Center) {
-        Row(Modifier.matchParentSize()) {
-            RockerKey(down, Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart)
-            RockerKey(up, Modifier.weight(1f).fillMaxHeight(), Alignment.CenterEnd)
-        }
-        Box(Modifier.padding(horizontal = RemoteDimens.smallGap + RemoteDimens.keyIcon)) { content() }
-    }
+/** Each of these links opened its app on a real TV. */
+internal enum class Shortcut(val appName: String, val link: String, @DrawableRes val logo: Int) {
+    YOUTUBE("YouTube", "https://www.youtube.com", R.drawable.logo_youtube),
+    NETFLIX("Netflix", "https://www.netflix.com/title", R.drawable.logo_netflix),
+    PRIME_VIDEO("Prime Video", "https://app.primevideo.com", R.drawable.logo_prime_video),
+    JIO_HOTSTAR("JioHotstar", "https://www.hotstar.com", R.drawable.logo_jiohotstar),
 }
 
 @Composable
-private fun RockerKey(end: RockerEnd, modifier: Modifier, alignment: Alignment) {
-    Box(
+internal fun AppKey(shortcut: Shortcut, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(RemoteDimens.keyCorner)
+    Image(
+        painterResource(shortcut.logo),
+        shortcut.appName,
         modifier
-            .pressable(repeats = true, pressEffect(RoundedCornerShape(RemoteDimens.rockerCorner)), end.onPress)
-            .padding(horizontal = RemoteDimens.smallGap),
-        contentAlignment = alignment,
-    ) {
-        Icon(painterResource(end.icon), stringResource(end.label))
-    }
+            .height(RemoteDimens.keyHeight)
+            .clickable(null, pressEffect(shape), role = Role.Button, onClick = onClick)
+            .keySurface(shape),
+        // Cuts only the empty sides of the wide logo files.
+        contentScale = ContentScale.Crop,
+    )
 }
-
-/** A letter instead of the app's logo, which belongs to its maker. */
-@Composable
-internal fun AppBadge(name: String) {
-    val color = MaterialTheme.colorScheme.primaryContainer
-    Box(
-        Modifier
-            .clearAndSetSemantics {}
-            .heightIn(min = RemoteDimens.appBadge)
-            .widthIn(min = RemoteDimens.appBadge)
-            .background(color, RoundedCornerShape(RemoteDimens.appBadgeCorner)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(name.firstLetter(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-/** Also right for names that start with an emoji, which takes two characters. */
-internal fun String.firstLetter(): String = trim().let { if (it.isEmpty()) "" else it.take(Character.charCount(it.codePointAt(0))).uppercase() }
 
 @Preview
 @Composable
 private fun KeysPreview() = RemoteTheme {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap)) {
         RemoteKey(R.drawable.ic_home, R.string.key_home, { true }, Modifier.size(RemoteDimens.keyHeight))
-        LabeledKey(R.drawable.ic_backspace, R.string.action_delete_letter, { true }, Modifier.weight(1f))
-        AppBadge("YouTube")
+        AppKey(Shortcut.YOUTUBE, {}, Modifier.weight(1f))
     }
-}
-
-@Preview
-@Composable
-private fun RockerPreview() = RemoteTheme {
-    Rocker(
-        RockerEnd(R.drawable.ic_add, R.string.key_volume_up) { true },
-        RockerEnd(R.drawable.ic_remove, R.string.key_volume_down) { true },
-        Modifier.widthIn(max = RemoteDimens.menuWidth),
-    ) { Text("39", style = MaterialTheme.typography.labelLarge) }
 }

@@ -46,7 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import com.tvremote.androidtv.DiscoveredTv
+import com.tvremote.androidtv.SavedTv
 import com.tvremote.app.R
+import com.tvremote.app.paired
 
 private const val LINK_DOTS = 3
 private const val SETUP_BUTTON_WIDTH = 0.8f
@@ -115,7 +117,7 @@ private fun PhoneToTv(modifier: Modifier = Modifier) {
 @Composable
 private fun PictureCircle(@DrawableRes icon: Int, color: Color, tint: Color) {
     Box(Modifier.size(RemoteDimens.ringCore).background(color, CircleShape), contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), contentDescription = null, Modifier.size(RemoteDimens.playIcon), tint)
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(RemoteDimens.pictureIcon), tint)
     }
 }
 
@@ -161,6 +163,7 @@ internal fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifi
 @Composable
 internal fun ChooseTvScreen(
     tvs: List<DiscoveredTv>,
+    saved: List<SavedTv>,
     pairingWith: DiscoveredTv?,
     hasFailed: Boolean,
     hasSearchedLong: Boolean,
@@ -179,9 +182,13 @@ internal fun ChooseTvScreen(
         if (hasFailed) Text(stringResource(R.string.choose_failed), color = MaterialTheme.colorScheme.error, style = body)
         if (tvs.isEmpty()) SearchRings(isSearching = true, Modifier.padding(vertical = RemoteDimens.gap))
         tvs.forEach { tv ->
-            val hint = tapHint(tv.host, hasTwin = tvs.count { it.name == tv.name } > 1)
-            val detail = if (tv == pairingWith) stringResource(R.string.choose_asking) else hint
-            TvRow(tv.name, detail, onClick = { onChoose(tv) })
+            val paired = saved.paired(tv)
+            val detail = when {
+                tv == pairingWith -> stringResource(R.string.choose_asking)
+                paired != null -> stringResource(R.string.choose_paired)
+                else -> tapHint(tv.host, hasTwin = tvs.count { it.name == tv.name } > 1)
+            }
+            TvRow(paired?.title ?: tv.name, detail, onClick = { onChoose(tv) })
         }
         if (!isEmpty) PairOnceLine()
         if (wantsHelp || isEmpty) {
@@ -252,11 +259,12 @@ internal fun TvRow(
 @Composable
 internal fun tapHint(host: String, hasTwin: Boolean) = if (hasTwin) host else stringResource(R.string.choose_tap)
 
+private val previewSaved = SavedTv("b", "Bedroom", "192.168.1.21", label = "Kids’ room")
 private val previewTvs = listOf(DiscoveredTv("Living Room", "192.168.1.20", null), DiscoveredTv("Bedroom", "192.168.1.21", null))
 
 @Composable
 private fun ChooseTvPreview(tvs: List<DiscoveredTv>, pairingWith: DiscoveredTv? = null, hasFailed: Boolean = false) = RemoteTheme {
-    ChooseTvScreen(tvs, pairingWith, hasFailed, hasSearchedLong = true, onChoose = {}, onConnectAddress = {}, onCancel = {})
+    ChooseTvScreen(tvs, listOf(previewSaved), pairingWith, hasFailed, hasSearchedLong = true, onChoose = {}, onConnectAddress = {}, onCancel = {})
 }
 
 @Preview

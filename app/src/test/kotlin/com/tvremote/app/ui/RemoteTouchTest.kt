@@ -16,7 +16,7 @@ import androidx.compose.ui.test.performTouchInput
 import com.tvremote.androidtv.AtvStatus
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.Phase
-import com.tvremote.app.readyShortcuts
+import com.tvremote.app.Voice
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
@@ -34,19 +34,21 @@ class RemoteTouchTest {
     private data class Press(val code: Int, val isRepeat: Boolean = false)
 
     private val presses = mutableListOf<Press>()
+    private var voiceTaps = 0
     private var tvListens = true
     private var isShown by mutableStateOf(true)
     private var padMode by mutableStateOf(PadMode.ARROWS)
 
-    private fun showRemote(phase: Phase = Phase.CONNECTED, poweredOn: Boolean = true) = rule.setContent {
+    private fun showRemote(phase: Phase = Phase.CONNECTED, poweredOn: Boolean = true, features: Int = 623, voice: Voice = Voice.OFF) = rule.setContent {
         if (isShown) RemoteTheme {
             RemoteScreen(
                 tvName = "TV",
-                connection = ConnectionState(phase, AtvStatus(ready = phase == Phase.CONNECTED, poweredOn = poweredOn)),
+                connection = ConnectionState(phase, AtvStatus(ready = phase == Phase.CONNECTED, poweredOn = poweredOn, features = features)),
                 padMode = padMode,
-                shortcuts = readyShortcuts.take(3),
                 isPairing = false,
+                voice = voice,
                 actions = RemoteActions(
+                    onVoice = { voiceTaps++ },
                     onKey = { code, isRepeat ->
                         if (tvListens) presses += Press(code, isRepeat)
                         tvListens
@@ -86,9 +88,6 @@ class RemoteTouchTest {
         "Mute" to KeyEvent.KEYCODE_VOLUME_MUTE,
         "Volume down" to KeyEvent.KEYCODE_VOLUME_DOWN,
         "Volume up" to KeyEvent.KEYCODE_VOLUME_UP,
-        "Rewind" to KeyEvent.KEYCODE_MEDIA_REWIND,
-        "Play or pause" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-        "Fast forward" to KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
     )
 
     private fun tapEveryKey(keys: Map<String, Int> = this.keys) {
@@ -106,15 +105,10 @@ class RemoteTouchTest {
     }
 
     @Test
-    fun `every key around the touchpad sends its code, also on top of the volume level`() {
+    fun `every key around the touchpad sends its code`() {
         padMode = PadMode.SWIPE
         showRemote()
         tapEveryKey(keys - listOf("Up", "Down", "Left", "Right", "OK"))
-        presses.clear()
-        key("Volume up").performTouchInput { click(centerLeft + Offset(2f, 0f)) }
-        key("Volume down").performTouchInput { click(centerRight - Offset(2f, 0f)) }
-        rule.waitForIdle()
-        assertEquals(listOf(Press(KeyEvent.KEYCODE_VOLUME_UP), Press(KeyEvent.KEYCODE_VOLUME_DOWN)), presses)
     }
 
     @Test
@@ -127,6 +121,31 @@ class RemoteTouchTest {
     fun `every key still tries to send while the TV does not answer`() {
         showRemote(Phase.UNREACHABLE)
         tapEveryKey()
+    }
+
+    @Test
+    fun `the microphone asks for voice and sends no key`() {
+        showRemote()
+        key("Voice search").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(1, voiceTaps)
+        assertEquals(emptyList(), presses)
+    }
+
+    @Test
+    fun `every key works while the microphone is on`() {
+        showRemote(voice = Voice.LISTENING)
+        tapEveryKey()
+        key("Voice search").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(1, voiceTaps)
+    }
+
+    @Test
+    fun `a TV without voice gets no microphone key`() {
+        showRemote(features = 615)
+        key("Voice search").assertDoesNotExist()
+        key("Home").assertExists()
     }
 
     @Test
@@ -160,7 +179,7 @@ class RemoteTouchTest {
     @Test
     fun `holding any other key is one press, sent when the finger lifts`() {
         showRemote()
-        for (label in listOf("OK", "Back", "Home", "Mute", "Play or pause", "Power")) {
+        for (label in listOf("OK", "Back", "Home", "Mute", "Power")) {
             presses.clear()
             key(label).hold(2_000)
             assertEquals(emptyList(), presses, label)

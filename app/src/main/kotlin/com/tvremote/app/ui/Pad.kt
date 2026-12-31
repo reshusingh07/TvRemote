@@ -8,7 +8,6 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -91,8 +90,6 @@ internal const val MORPH_MILLIS = 300
 private const val OK_FRACTION = 0.4f
 private const val ARROW_LIGHT_ALPHA = 0.12f
 
-/** How far the dot goes for each step of the finger. */
-private const val DOT_SPEED = 0.7f
 private const val HINT_BIAS = 0.393f
 
 /** A quarter of a circle is this wide and half as high as the circle: the sine of 45 degrees. */
@@ -140,16 +137,14 @@ internal fun Pad(
     Box(
         modifier.drawBehind {
             val amount = stretch.value
-            val edge = lerp(RemoteDimens.circleEdge, RemoteDimens.edge, amount).toPx()
             val circle = size.minDimension
             val bodySize = Size(
-                lerp(circle, size.width - 2 * RemoteDimens.touchpadInset.toPx(), amount) - edge,
-                lerp(circle, size.height, amount) - edge,
+                lerp(circle, size.width - 2 * RemoteDimens.touchpadInset.toPx(), amount),
+                lerp(circle, size.height, amount),
             )
-            val corner = CornerRadius(lerp(circle / 2, RemoteDimens.touchpadCorner.toPx(), amount) - edge / 2)
+            val corner = CornerRadius(lerp(circle / 2, RemoteDimens.touchpadCorner.toPx(), amount))
             val topLeft = Offset((size.width - bodySize.width) / 2, (size.height - bodySize.height) / 2)
             drawRoundRect(colors.surfaceContainer, topLeft, bodySize, corner)
-            drawRoundRect(PadColors.edge, topLeft, bodySize, corner, Stroke(edge))
         },
         contentAlignment = Alignment.Center,
     ) {
@@ -176,8 +171,7 @@ private fun Arrows(onPress: (key: PadKey, isRepeat: Boolean) -> Boolean, modifie
                 .clip(CircleShape)
                 .pressable(repeats = false, pressEffect(CircleShape)) { onPress(PadKey.OK, it) }
                 .semantics { contentDescription = ok }
-                .background(colors.outlineVariant)
-                .border(RemoteDimens.circleEdge, PadColors.edge, CircleShape),
+                .background(colors.outlineVariant),
         )
     }
 }
@@ -356,7 +350,7 @@ private fun SwipePad(
             .padding(horizontal = RemoteDimens.touchpadInset)
             .clip(shape)
             .pointerInput(Unit) {
-                val reach = Offset(RemoteDimens.touchpadReachX.toPx(), RemoteDimens.touchpadReachY.toPx())
+                val margin = (RemoteDimens.touchpadDot / 2 + RemoteDimens.gap).toPx()
                 detectSwipes(
                     onPress = { key, isRepeat ->
                         isHintShown = false
@@ -367,8 +361,10 @@ private fun SwipePad(
                         latestOnHold(key, isHeld)
                     },
                     onDrag = {
-                        val x = (it.x * DOT_SPEED).coerceIn(-reach.x, reach.x)
-                        val y = (it.y * DOT_SPEED).coerceIn(-reach.y, reach.y)
+                        val reachX = size.width / 2 - margin
+                        val reachY = size.height / 2 - margin
+                        val x = it.x.coerceIn(-reachX, reachX)
+                        val y = it.y.coerceIn(-reachY, reachY)
                         scope.launch { dot.animateTo(Offset(x, y)) }
                     },
                     onLift = { scope.launch { dot.animateTo(Offset.Zero) } },

@@ -38,7 +38,10 @@ class ScreensTest {
 
     @Test
     fun `the remote falls back to the last used TV when the current one is forgotten`() {
-        assertEquals(tv, paired.copy(currentKey = "forgotten").current)
+        val other = tv.copy(key = "key-2")
+        assertEquals(other, RemoteState(saved = Saved(listOf(tv, other), lastUsed = other.key), currentKey = "forgotten").current)
+        // Lists from before the last used TV was saved have it first.
+        assertEquals(tv, RemoteState(saved = Saved(listOf(tv, other))).current)
         assertEquals(null, RemoteState(saved = Saved(), currentKey = "forgotten").current)
     }
 }

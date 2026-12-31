@@ -2,27 +2,18 @@ package com.tvremote.app.ui
 
 import android.view.KeyEvent
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,38 +22,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import com.tvremote.androidtv.AtvStatus
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.Phase
+import com.tvremote.androidtv.TextBox
 import com.tvremote.androidtv.Volume
 import com.tvremote.app.R
-import com.tvremote.app.Shortcut
-import com.tvremote.app.readyShortcuts
-
-private const val LEVEL_MILLIS = 150
-private const val SHORTCUTS_IN_VIEW = 3
-
-/** Shows part of the next shortcut, as a hint that the row scrolls. */
-private const val SHORTCUTS_IN_VIEW_WHEN_SCROLLING = 3.3f
+import com.tvremote.app.Voice
 
 internal class RemoteActions(
     val onKey: (code: Int, isRepeat: Boolean) -> Boolean = { _, _ -> true },
     val onHold: (code: Int, isHeld: Boolean) -> Boolean = { _, _ -> true },
     val onPadMode: (PadMode) -> Unit = {},
     val onShortcut: (Shortcut) -> Unit = {},
-    val onEditShortcuts: () -> Unit = {},
     val onSwitchTv: () -> Unit = {},
     val onKeyboard: () -> Unit = {},
+    val onVoice: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onDisconnect: () -> Unit = {},
     val onPairAgain: () -> Unit = {},
@@ -73,13 +55,15 @@ internal fun RemoteScreen(
     tvName: String,
     connection: ConnectionState,
     padMode: PadMode,
-    shortcuts: List<Shortcut>,
     isPairing: Boolean,
     actions: RemoteActions,
+    tvAddress: String? = null,
+    voice: Voice = Voice.OFF,
+    voiceLevel: () -> Float = { 0f },
 ) {
     when (connection.phase) {
         Phase.PAIR_AGAIN -> ScreenColumn {
-            Header(tvName, connection, padMode = null, actions)
+            Header(tvName, connection, padMode = null, actions, tvAddress)
             PairAgain(
                 title = stringResource(R.string.pair_again_title, tvName),
                 reason = stringResource(R.string.pair_again_reason),
@@ -88,7 +72,7 @@ internal fun RemoteScreen(
             )
         }
         Phase.IDENTITY_CHANGED -> ScreenColumn {
-            Header(tvName, connection, padMode = null, actions)
+            Header(tvName, connection, padMode = null, actions, tvAddress)
             PairAgain(
                 title = stringResource(R.string.identity_changed_title),
                 reason = stringResource(R.string.identity_changed_reason, tvName),
@@ -108,8 +92,13 @@ internal fun RemoteScreen(
                 modifier,
                 above = {
                     Column(verticalArrangement = Arrangement.spacedBy(RemoteDimens.gap)) {
-                        Header(tvName, connection, padMode, actions)
+                        Header(tvName, connection, padMode, actions, tvAddress)
                         if (connection.phase == Phase.UNREACHABLE) RetryHint(actions.onRetry)
+                        if (connection.isListening && connection.status.textBox != null) {
+                            Box(Modifier.fillMaxWidth().padding(top = RemoteDimens.gap), Alignment.Center) {
+                                OutlinePill(R.drawable.ic_keyboard, R.string.action_open_keyboard, actions.onKeyboard)
+                            }
+                        }
                     }
                 },
                 pad = {
@@ -121,9 +110,12 @@ internal fun RemoteScreen(
                     )
                 },
                 below = {
-                    Column(Modifier.dimmed(!connection.isListening), verticalArrangement = Arrangement.spacedBy(RemoteDimens.gap)) {
-                        Keys(connection.status.volume, actions)
-                        Shortcuts(shortcuts, actions)
+                    Column(Modifier.dimmed(!connection.isListening), verticalArrangement = Arrangement.spacedBy(RemoteDimens.largeGap)) {
+                        // Until the TV has answered nobody knows, and the keys should not move on every reconnect.
+                        val hasVoice = connection.phase != Phase.CONNECTED || connection.status.hasVoice
+                        NavigationKeys(hasVoice, voice, voiceLevel, actions)
+                        VolumeKeys(isMuted = connection.status.volume?.muted == true, actions)
+                        Shortcuts(actions.onShortcut)
                     }
                 },
             )
@@ -171,150 +163,64 @@ private fun RetryHint(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun Keys(volume: Volume?, actions: RemoteActions) {
-    Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap)) {
-        NavigationKeys(actions)
-        MuteKey(volume, actions, Modifier.weight(1f).heightIn(min = RemoteDimens.keyHeight))
-    }
-    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap)) {
-        val key = Modifier.weight(1f).fillMaxHeight()
-        Rocker(actions.volumeUp, actions.volumeDown, Modifier.weight(2f).fillMaxHeight()) { VolumeLevel(volume) }
-        RewindKey(actions, key)
-        PlayKey(actions, key)
-        ForwardKey(actions, key)
+private fun NavigationKeys(hasVoice: Boolean, voice: Voice, voiceLevel: () -> Float, actions: RemoteActions) = Row(
+    horizontalArrangement = Arrangement.spacedBy(RemoteDimens.homeGap),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    RemoteKey(R.drawable.ic_back, R.string.key_back, actions.send(KeyEvent.KEYCODE_BACK), Modifier.size(RemoteDimens.backKey), CircleShape)
+    RemoteKey(
+        R.drawable.ic_home,
+        R.string.key_home,
+        actions.send(KeyEvent.KEYCODE_HOME),
+        Modifier.weight(1f).height(RemoteDimens.homeHeight),
+        CircleShape,
+        iconSize = RemoteDimens.homeIcon,
+    )
+    if (hasVoice) VoiceKey(voice, voiceLevel, actions.onVoice)
+}
+
+/** Volume down and up are one shape, split in the middle. */
+@Composable
+private fun VolumeKeys(isMuted: Boolean, actions: RemoteActions) = Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.largeGap)) {
+    val colors = MaterialTheme.colorScheme
+    val round = CornerSize(50)
+    val inner = CornerSize(RemoteDimens.volumeInnerCorner)
+    val muted = stringResource(R.string.volume_muted)
+    RemoteKey(
+        R.drawable.ic_mute,
+        R.string.key_mute,
+        actions.send(KeyEvent.KEYCODE_VOLUME_MUTE),
+        Modifier.size(RemoteDimens.muteWidth, RemoteDimens.keyHeight).semantics { if (isMuted) stateDescription = muted },
+        CircleShape,
+        color = if (isMuted) colors.primaryContainer else colors.surfaceContainer,
+        tint = if (isMuted) colors.primary else colors.onSurface,
+    )
+    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(RemoteDimens.tinyGap)) {
+        val half = Modifier.weight(1f).height(RemoteDimens.keyHeight)
+        RemoteKey(
+            R.drawable.ic_volume_down,
+            R.string.key_volume_down,
+            actions.send(KeyEvent.KEYCODE_VOLUME_DOWN),
+            half,
+            RoundedCornerShape(round, inner, inner, round),
+            repeats = true,
+        )
+        RemoteKey(
+            R.drawable.ic_volume_up,
+            R.string.key_volume_up,
+            actions.send(KeyEvent.KEYCODE_VOLUME_UP),
+            half,
+            RoundedCornerShape(inner, round, round, inner),
+            repeats = true,
+        )
     }
 }
 
 private fun RemoteActions.send(code: Int) = { isRepeat: Boolean -> onKey(code, isRepeat) }
 
-private val RemoteActions.volumeUp get() = RockerEnd(R.drawable.ic_add, R.string.key_volume_up, send(KeyEvent.KEYCODE_VOLUME_UP))
-private val RemoteActions.volumeDown get() = RockerEnd(R.drawable.ic_remove, R.string.key_volume_down, send(KeyEvent.KEYCODE_VOLUME_DOWN))
-
 @Composable
-private fun RowScope.NavigationKeys(actions: RemoteActions) {
-    val key = Modifier.weight(1f).heightIn(min = RemoteDimens.keyHeight)
-    RemoteKey(R.drawable.ic_back, R.string.key_back, actions.send(KeyEvent.KEYCODE_BACK), key)
-    RemoteKey(R.drawable.ic_home, R.string.key_home, actions.send(KeyEvent.KEYCODE_HOME), key)
-    RemoteKey(
-        R.drawable.ic_keyboard,
-        R.string.action_keyboard,
-        {
-            actions.onKeyboard()
-            true
-        },
-        key,
-    )
-}
-
-@Composable
-private fun MuteKey(volume: Volume?, actions: RemoteActions, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val isMuted = volume?.muted == true
-    RemoteKey(
-        R.drawable.ic_mute,
-        R.string.key_mute,
-        actions.send(KeyEvent.KEYCODE_VOLUME_MUTE),
-        modifier,
-        color = if (isMuted) colors.primaryContainer else colors.surfaceContainer,
-        tint = if (isMuted) colors.primary else colors.onSurface,
-    )
-}
-
-@Composable
-private fun PlayKey(actions: RemoteActions, modifier: Modifier) = RemoteKey(
-    R.drawable.ic_play_pause,
-    R.string.key_play_pause,
-    actions.send(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE),
-    modifier,
-    color = MaterialTheme.colorScheme.inverseSurface,
-    tint = MaterialTheme.colorScheme.inverseOnSurface,
-    iconSize = RemoteDimens.playIcon,
-)
-
-@Composable
-private fun RewindKey(actions: RemoteActions, modifier: Modifier) =
-    RemoteKey(R.drawable.ic_rewind, R.string.key_rewind, actions.send(KeyEvent.KEYCODE_MEDIA_REWIND), modifier)
-
-@Composable
-private fun ForwardKey(actions: RemoteActions, modifier: Modifier) =
-    RemoteKey(R.drawable.ic_forward, R.string.key_forward, actions.send(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD), modifier)
-
-/** Null when the TV has not told its volume yet. */
-@Composable
-private fun VolumeLevel(volume: Volume?) {
-    val spoken = when {
-        volume == null -> stringResource(R.string.volume)
-        volume.muted -> stringResource(R.string.volume_muted)
-        else -> stringResource(R.string.volume_level, volume.level)
-    }
-    Column(
-        Modifier.semantics(mergeDescendants = true) { contentDescription = spoken }.padding(horizontal = RemoteDimens.tinyGap),
-        verticalArrangement = Arrangement.spacedBy(RemoteDimens.tinyGap),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        FittingLabel(
-            when {
-                volume == null -> stringResource(R.string.volume_short)
-                volume.muted -> spoken
-                else -> volume.level.toString()
-            },
-            MaterialTheme.typography.labelLarge,
-        )
-        if (volume != null && volume.max > 0) {
-            val level = animateFloatAsState(if (volume.muted) 0f else volume.level.toFloat() / volume.max, tween(LEVEL_MILLIS), label = "level")
-            val colors = MaterialTheme.colorScheme
-            Box(
-                Modifier.size(RemoteDimens.levelWidth, RemoteDimens.levelHeight).clip(CircleShape).drawBehind {
-                    drawRect(colors.outlineVariant)
-                    drawRect(colors.primary, size = size.copy(width = size.width * level.value))
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun Shortcuts(shortcuts: List<Shortcut>, actions: RemoteActions) {
-    val shape = RoundedCornerShape(RemoteDimens.shortcutCorner)
-    Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap), verticalAlignment = Alignment.CenterVertically) {
-        BoxWithConstraints(Modifier.weight(1f).clip(shape)) {
-            val gaps = RemoteDimens.smallGap * (SHORTCUTS_IN_VIEW - 1)
-            val inView = if (shortcuts.size > SHORTCUTS_IN_VIEW) SHORTCUTS_IN_VIEW_WHEN_SCROLLING else SHORTCUTS_IN_VIEW.toFloat()
-            val tileWidth = (maxWidth - gaps) / inView
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
-                shortcuts.forEach { shortcut ->
-                    Column(
-                        Modifier
-                            .widthIn(min = tileWidth)
-                            .heightIn(min = RemoteDimens.shortcutHeight)
-                            .clip(shape)
-                            .clickable(
-                                interactionSource = null,
-                                indication = pressEffect(shape),
-                                role = Role.Button,
-                            ) { actions.onShortcut(shortcut) }
-                            .keySurface(shape)
-                            .padding(horizontal = RemoteDimens.tinyGap, vertical = RemoteDimens.smallGap),
-                        verticalArrangement = Arrangement.spacedBy(RemoteDimens.tinyGap, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        AppBadge(shortcut.name)
-                        Text(shortcut.name, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    }
-                }
-            }
-        }
-        RemoteKey(
-            R.drawable.ic_edit,
-            R.string.action_edit_shortcuts,
-            {
-                actions.onEditShortcuts()
-                true
-            },
-            Modifier.size(RemoteDimens.touchTarget, RemoteDimens.shortcutHeight),
-            shape = shape,
-        )
-    }
+private fun Shortcuts(onShortcut: (Shortcut) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
+    Shortcut.entries.forEach { AppKey(it, { onShortcut(it) }, Modifier.weight(1f)) }
 }
 
 @Composable
@@ -342,9 +248,17 @@ private fun PairAgain(
 }
 
 @Composable
-private fun RemotePreview(phase: Phase, poweredOn: Boolean = true, padMode: PadMode = PadMode.ARROWS, muted: Boolean = false, apps: Int = 3) = RemoteTheme {
-    val status = if (phase == Phase.CONNECTED) AtvStatus(ready = true, poweredOn = poweredOn, volume = Volume(39, 100, muted)) else AtvStatus()
-    RemoteScreen("Living Room", ConnectionState(phase, status), padMode, readyShortcuts.take(apps), isPairing = false, RemoteActions())
+private fun RemotePreview(
+    phase: Phase,
+    poweredOn: Boolean = true,
+    padMode: PadMode = PadMode.ARROWS,
+    muted: Boolean = false,
+    textBox: TextBox? = null,
+    hasVoice: Boolean = true,
+    voice: Voice = Voice.OFF,
+) = RemoteTheme {
+    val status = if (phase == Phase.CONNECTED) AtvStatus(ready = true, poweredOn = poweredOn, volume = Volume(39, 100, muted), textBox = textBox, features = if (hasVoice) 623 else 615) else AtvStatus()
+    RemoteScreen("Living Room", ConnectionState(phase, status), padMode, isPairing = false, RemoteActions(), voice = voice, voiceLevel = { 0.8f })
 }
 
 @Preview
@@ -357,7 +271,19 @@ private fun RemoteSwipePreview() = RemotePreview(Phase.CONNECTED, padMode = PadM
 
 @Preview
 @Composable
-private fun RemoteMutedPreview() = RemotePreview(Phase.CONNECTED, muted = true, apps = 5)
+private fun RemoteMutedPreview() = RemotePreview(Phase.CONNECTED, muted = true)
+
+@Preview
+@Composable
+private fun RemoteListeningPreview() = RemotePreview(Phase.CONNECTED, voice = Voice.LISTENING)
+
+@Preview
+@Composable
+private fun RemoteWithoutVoicePreview() = RemotePreview(Phase.CONNECTED, hasVoice = false)
+
+@Preview
+@Composable
+private fun RemoteTextBoxPreview() = RemotePreview(Phase.CONNECTED, textBox = TextBox(counter = 1, label = "Search", text = "lofi"))
 
 @Preview
 @Composable

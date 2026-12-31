@@ -61,6 +61,7 @@ private val googleSans = FontFamily(Font(R.font.google_sans_regular), Font(R.fon
 private val remoteTypography = Typography().run {
     fun TextStyle.google(weight: FontWeight = FontWeight.Normal) = copy(fontFamily = googleSans, fontWeight = weight, letterSpacing = 0.1.sp)
     copy(
+        headlineLarge = headlineLarge.google(),
         headlineMedium = headlineMedium.google(),
         headlineSmall = headlineSmall.google(),
         titleLarge = titleLarge.google(),
@@ -78,7 +79,6 @@ internal val Typography.sheetTitle get() = titleLarge.copy(fontSize = 20.sp, lin
 
 /** What the pad needs on top of the theme, measured in the Google TV app too. */
 internal object PadColors {
-    val edge = Color(0xFF0E0E0E)
     val hint = Color(0xFF777977)
 }
 
@@ -95,7 +95,7 @@ internal object RemoteDimens {
     val keyHeight = 56.dp
     val keyCorner = 18.dp
     val keyIcon = 24.dp
-    val playIcon = 36.dp
+    val pictureIcon = 36.dp
     val smallestLabel = 9.dp
     val touchTarget = 48.dp
 
@@ -103,6 +103,7 @@ internal object RemoteDimens {
     val pillGap = 2.dp
     val pillInnerCorner = 4.dp
     val menuWidth = 200.dp
+    val menuCorner = 20.dp
     val hintCorner = 16.dp
 
     val padMin = 200.dp
@@ -116,22 +117,21 @@ internal object RemoteDimens {
     val circleEdge = 2.dp
     val touchpadCorner = 48.dp
     val touchpadDot = 48.dp
-    val touchpadReachX = 76.dp
-    val touchpadReachY = 102.dp
     val touchpadHintIcon = 18.dp
     val swipeTurn = 48.dp
 
-    val rockerCorner = 28.dp
+    val backKey = 80.dp
+    val homeHeight = 92.dp
+    val homeGap = 14.7.dp
+    val homeIcon = 29.1.dp
+    val voiceBar = 4.dp
+    val voiceBarStep = 8.dp
+    val voiceBarMax = 30.dp
+    val muteWidth = 72.dp
+    val volumeInnerCorner = 14.dp
     val linkDot = 6.dp
     val pictureSpace = 48.dp
     val setupButtonHeight = 45.dp
-    val levelWidth = 40.dp
-    val levelHeight = 4.dp
-
-    val shortcutHeight = 64.dp
-    val shortcutCorner = 16.dp
-    val appBadge = 26.dp
-    val appBadgeCorner = 8.dp
 
     val rings = 190.dp
     val ringCore = 72.dp

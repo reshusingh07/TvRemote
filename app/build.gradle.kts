@@ -48,6 +48,7 @@ dependencies {
     implementation(libs.wire.runtime)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
+    testImplementation(testFixtures(project(":tv-androidtv")))
     testImplementation(libs.kotlin.test.junit)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)

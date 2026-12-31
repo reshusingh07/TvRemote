@@ -1,8 +1,10 @@
 package com.tvremote.app.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,9 +53,11 @@ private const val DIM_MILLIS = 250
 private const val DIM_ALPHA = 0.55f
 private const val RING_MILLIS = 1_800
 private const val RINGS = 3
+private const val MENU_OPEN_MILLIS = 200
+private const val MENU_CLOSE_MILLIS = 150
 
 /** "Remove animations" in the phone's settings. Most animations follow it by themselves. */
-private val CoroutineContext.isStill get() = this[MotionDurationScale]?.scaleFactor == 0f
+internal val CoroutineContext.isStill get() = this[MotionDurationScale]?.scaleFactor == 0f
 
 /**
  * Lights up and shrinks what is pressed. Only the drawing shrinks: with a smaller touch area, a press near the edge
@@ -118,6 +123,14 @@ private class PressNode(
 internal fun Modifier.dimmed(isDimmed: Boolean): Modifier {
     val alpha = animateFloatAsState(if (isDimmed) DIM_ALPHA else 1f, tween(DIM_MILLIS), label = "dim")
     return graphicsLayer { this.alpha = alpha.value }
+}
+
+internal fun <T> menuTween(isOpen: Boolean): TweenSpec<T> = tween(if (isOpen) MENU_OPEN_MILLIS else MENU_CLOSE_MILLIS)
+
+/** The library's menu can only be timed through the theme. */
+internal class MenuMotion(private val isOpen: Boolean) : MotionScheme by MotionScheme.standard() {
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = menuTween(isOpen)
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = menuTween(isOpen)
 }
 
 /** A TV with rings around it, which travel outwards while [isSearching]. */

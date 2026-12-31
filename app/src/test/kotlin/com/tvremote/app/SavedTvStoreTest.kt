@@ -37,14 +37,24 @@ class SavedTvStoreTest {
     }
 
     @Test
-    fun `TVs survive a restart, last used first, even with the same name`() {
+    fun `TVs survive a restart in the order they were added, even with the same name`() {
         afterStart {
             save(living)
             save(bedroom)
         }
-        assertEquals(listOf(bedroom, living), afterStart { saved.first() }.tvs)
+        assertEquals(listOf(living, bedroom), afterStart { saved.first() }.tvs)
         afterStart { save(living.copy(host = "10.0.0.9")) }
         assertEquals(listOf(living.copy(host = "10.0.0.9"), bedroom), afterStart { saved.first() }.tvs)
+    }
+
+    @Test
+    fun `the last used TV survives a restart`() {
+        afterStart {
+            save(living)
+            save(bedroom)
+            use(bedroom.key)
+        }
+        assertEquals(bedroom.key, afterStart { saved.first() }.lastUsed)
     }
 
     @Test
@@ -72,20 +82,14 @@ class SavedTvStoreTest {
     }
 
     @Test
-    fun `shortcuts start ready-made, keep every edit and are not lost when a TV is saved or forgotten`() {
-        val first = afterStart { saved.first() }.shortcuts
-        assertEquals(listOf("YouTube", "Netflix", "Prime Video"), first.map { it.name })
+    fun `the chosen pad is not lost when a TV is saved or forgotten`() {
         afterStart {
-            editShortcuts { it.moved(first[2], by = -1) }
-            editShortcuts { it - first[0] }
             useSwipePad(true)
             save(living)
             rename(living.key, "Living Room")
             forget(living.key)
         }
-        assertEquals(Saved(emptyList(), listOf(first[2], first[1]), isSwipePad = true), afterStart { saved.first() })
-        afterStart { editShortcuts { emptyList() } }
-        assertEquals(emptyList(), afterStart { saved.first() }.shortcuts)
+        assertEquals(Saved(isSwipePad = true), afterStart { saved.first() })
     }
 
     @Test

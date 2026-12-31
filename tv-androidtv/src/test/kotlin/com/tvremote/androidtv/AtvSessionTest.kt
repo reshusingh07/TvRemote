@@ -5,6 +5,7 @@ import com.tvremote.androidtv.proto.RemoteConfigure
 import com.tvremote.androidtv.proto.RemoteDirection
 import com.tvremote.androidtv.proto.RemoteImeBatchEdit
 import com.tvremote.androidtv.proto.RemoteImeKeyInject
+import com.tvremote.androidtv.proto.RemoteImeShowRequest
 import com.tvremote.androidtv.proto.RemoteKeyInject
 import com.tvremote.androidtv.proto.RemoteMessage
 import com.tvremote.androidtv.proto.RemotePingRequest
@@ -12,6 +13,8 @@ import com.tvremote.androidtv.proto.RemoteSetActive
 import com.tvremote.androidtv.proto.RemoteSetVolumeLevel
 import com.tvremote.androidtv.proto.RemoteStart
 import com.tvremote.androidtv.proto.RemoteTextFieldStatus
+import com.tvremote.androidtv.proto.RemoteVoiceBegin
+import com.tvremote.androidtv.proto.RemoteVoiceEnd
 import java.io.IOException
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
@@ -34,10 +37,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okio.ByteString.Companion.toByteString
 
 class AtvSessionTest {
     private val received = LinkedBlockingQueue<RemoteMessage>()
@@ -81,8 +88,8 @@ class AtvSessionTest {
             val job = launch(Dispatchers.Default) { session.run() }
             withTimeout(5.seconds) { session.status.first { it.foregroundApp != null } }
 
-            assertEquals(615, nextReceived().remote_configure?.features)
-            assertEquals(615, nextReceived().remote_set_active?.active)
+            assertEquals(623, nextReceived().remote_configure?.features)
+            assertEquals(623, nextReceived().remote_set_active?.active)
             assertEquals(7, nextReceived().remote_ping_response?.val1)
             with(session.status.value) {
                 assertEquals(true, poweredOn)
@@ -106,6 +113,88 @@ class AtvSessionTest {
             assertFalse(session.status.value.ready)
             assertFalse(session.sendKey(19))
         }
+    }
+
+    @Test
+    fun `reports the text box from opening until closing`() = runBlocking {
+        val steps = LinkedBlockingQueue<RemoteMessage>()
+        FakeTv {
+            greet()
+            while (true) send(steps.take())
+        }.use { tv ->
+            val session = session(tv)
+            val job = launch(Dispatchers.Default) { session.run() }
+            suspend fun assertBox(expected: TextBox?, message: RemoteMessage) {
+                steps += message
+                withTimeout(5.seconds) { session.status.first { it.textBox == expected } }
+            }
+            val app = RemoteAppInfo(counter = 1, label = "Search", app_package = "com.android.vending")
+            val opened = RemoteTextFieldStatus(counter_field = 72, value_ = "clock", label = "Search")
+            assertBox(TextBox(72, "Search", "clock"), RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app, opened)))
+            val edited = RemoteTextFieldStatus(counter_field = 74, value_ = "clocks", start = 6, end = 6, label = "Search")
+            assertBox(TextBox(74, "Search", "clocks"), RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(edited)))
+            val closed = RemoteAppInfo(app_package = "com.android.vending")
+            assertBox(null, RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(closed)))
+            assertEquals("com.android.vending", session.status.value.foregroundApp)
+            job.cancelAndJoin()
+        }
+    }
+
+    private fun withVoice(features: Int = 639, answersSearch: Boolean = true, onSound: FakeTv.Peer.() -> Unit = {}, test: suspend (AtvSession) -> Unit) = runBlocking {
+        FakeTv {
+            send(RemoteMessage(remote_configure = RemoteConfigure(features = features)))
+            read(RemoteMessage.ADAPTER)
+            // One of the TV's own apps records, which is not for this phone.
+            send(RemoteMessage(remote_voice_begin = RemoteVoiceBegin(session_id = 3)))
+            send(RemoteMessage(remote_start = RemoteStart(started = true)))
+            while (true) {
+                val message = read(RemoteMessage.ADAPTER)
+                received += message
+                if (answersSearch && message.remote_key_inject?.key_code == 84) send(RemoteMessage(remote_voice_begin = RemoteVoiceBegin(session_id = 7)))
+                if (message.remote_voice_payload != null) onSound()
+            }
+        }.use { tv ->
+            val session = session(tv)
+            val job = launch(Dispatchers.Default) { session.run() }
+            withTimeout(5.seconds) { session.status.first { it.ready } }
+            withTimeout(9.seconds) { test(session) }
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `the TV hears the bare sound and is told when it ends`() = withVoice { session ->
+        assertTrue(session.speak(flowOf(byteArrayOf(1, 2), byteArrayOf(3, 4))))
+        assertEquals(84, nextReceived().remote_key_inject?.key_code)
+        assertEquals(RemoteVoiceBegin(7, sample_rate = 16_000, channel_config = 16, audio_format = 2), nextReceived().remote_voice_begin)
+        assertEquals(byteArrayOf(1, 2).toByteString(), nextReceived().remote_voice_payload)
+        assertEquals(byteArrayOf(3, 4).toByteString(), nextReceived().remote_voice_payload)
+        assertEquals(RemoteVoiceEnd(7), nextReceived().remote_voice_end)
+    }
+
+    @Test
+    fun `the sound stops once the TV has heard enough`() = withVoice(
+        onSound = { send(RemoteMessage(remote_voice_payload = RemoteVoiceEnd(7).encodeByteString())) },
+    ) { session ->
+        val endless = flow {
+            while (true) {
+                emit(byteArrayOf(1, 2))
+                delay(20)
+            }
+        }
+        assertTrue(withTimeout(2.seconds) { session.speak(endless) })
+        assertTrue(session.sendKey(4))
+        val rest = generateSequence { nextReceived() }.takeWhile { it.remote_key_inject?.key_code != 4 }.toList()
+        assertTrue(rest.none { it.remote_voice_end != null }, "the TV has already ended it")
+    }
+
+    @Test
+    fun `nothing is recorded when the TV does not listen`() {
+        var isRecorded = false
+        val sound = flowOf(byteArrayOf(1, 2)).onStart { isRecorded = true }
+        withVoice(features = 615) { assertFalse(it.speak(sound)) }
+        withVoice(answersSearch = false) { assertFalse(it.speak(sound)) }
+        assertFalse(isRecorded)
     }
 
     private fun failureOf(session: AtvSession): Throwable? = runBlocking {

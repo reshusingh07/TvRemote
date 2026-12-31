@@ -16,6 +16,10 @@ message RemoteMessage {
   RemoteImeKeyInject remote_ime_key_inject = 20;
   RemoteImeBatchEdit remote_ime_batch_edit = 21;
   RemoteImeShowRequest remote_ime_show_request = 22;
+  RemoteVoiceBegin remote_voice_begin = 30;
+  // To the TV: bare sound. From the TV: an encoded RemoteVoiceEnd, once it has heard enough.
+  optional bytes remote_voice_payload = 31;
+  RemoteVoiceEnd remote_voice_end = 32;
   RemoteStart remote_start = 40;
   RemoteSetVolumeLevel remote_set_volume_level = 50;
   RemoteAppLinkLaunchRequest remote_app_link_launch_request = 90;
@@ -104,6 +108,18 @@ message RemoteImeObject {
   int32 start = 1;
   int32 end = 2;
   string value = 3;
+}
+
+message RemoteVoiceBegin {
+  int32 session_id = 1;
+  int32 sample_rate = 10;
+  // Both as in android.media.AudioFormat.
+  int32 channel_config = 11;
+  int32 audio_format = 12;
+}
+
+message RemoteVoiceEnd {
+  int32 session_id = 1;
 }
 
 message RemoteStart {

@@ -5,6 +5,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,20 +59,21 @@ class TvConnection(
     @Volatile
     private var session: AtvSession? = null
 
+    /** Where the TV was last, which may be newer than [tv]. */
+    private var expected = DiscoveredTv(tv.name, tv.host, network = null)
+
     /** Ends the current wait between two tries, for when something suggests the TV is reachable again. */
     fun retryNow() {
         if (_state.value.phase != Phase.CONNECTED) retry.trySend(Unit)
     }
 
     /** False when not connected. The command is dropped, but it does trigger a new try. */
-    fun send(command: AtvSession.() -> Boolean): Boolean {
-        val current = session
-        if (current == null || !current.status.value.ready) {
-            retryNow()
-            return false
-        }
-        return current.command()
-    }
+    fun send(command: AtvSession.() -> Boolean): Boolean = readySession()?.command() == true
+
+    /** See [AtvSession.speak]. */
+    suspend fun speak(sound: Flow<ByteArray>): Boolean = readySession()?.speak(sound) == true
+
+    private fun readySession(): AtvSession? = session?.takeIf { it.status.value.ready }.also { if (it == null) retryNow() }
 
     /** Returns only when trying again cannot help; [state] then says why. */
     suspend fun run() {
@@ -81,7 +83,10 @@ class TvConnection(
         enter(Phase.CONNECTING)
         try {
             while (true) {
-                val location = locations(wrongTvs).firstOrNull()
+                val isLost = failures >= FAILURES_TO_REPORT && nearby().none { it.name == expected.name }
+                val places = locations(wrongTvs, isLost)
+                // Two tries each, one of them without the network handle.
+                val location = if (isLost && places.isNotEmpty()) places[failures / 2 % places.size] else places.firstOrNull()
                 if (location != null) {
                     // A network handle dies with its network (hotspot or Wi-Fi restarted), so every other try goes without it.
                     val (wasConnected, cause) = serve(if (failures % 2 == 0) location else location.copy(network = null))
@@ -89,7 +94,7 @@ class TvConnection(
                         cause is AtvException.NotPaired -> return enter(Phase.PAIR_AGAIN)
                         cause is AtvException.IdentityChanged -> {
                             wrongTvs += location.host
-                            if (locations(wrongTvs).isNotEmpty()) continue
+                            if (locations(wrongTvs, isLost).isNotEmpty()) continue
                         }
                         wasConnected -> {
                             failures = 0
@@ -100,7 +105,7 @@ class TvConnection(
                     if (!wasConnected) failures++
                 } else {
                     // Only the search can tell a reset TV from another TV that took over the saved address.
-                    if (nearby().any { it.name == tv.name && it.host in wrongTvs }) return enter(Phase.IDENTITY_CHANGED)
+                    if (nearby().any { it.name == expected.name && it.host in wrongTvs }) return enter(Phase.IDENTITY_CHANGED)
                     wrongTvs.clear()
                     failures++
                 }
@@ -113,11 +118,10 @@ class TvConnection(
         }
     }
 
-    /** Strangers are only tried once the expected places turned out to be another TV. */
-    private fun locations(wrongTvs: Set<String>): List<DiscoveredTv> {
-        val (named, others) = nearby().partition { it.name == tv.name }
-        val saved = DiscoveredTv(tv.name, tv.host, network = null)
-        return (named + saved + if (wrongTvs.isEmpty()) emptyList() else others)
+    /** Strangers are only tried once the expected places turned out to be another TV, or when the TV [isLost]. */
+    private fun locations(wrongTvs: Set<String>, isLost: Boolean): List<DiscoveredTv> {
+        val (named, others) = nearby().partition { it.name == expected.name }
+        return (named + expected + if (wrongTvs.isEmpty() && !isLost) emptyList() else others)
             .filter { it.host.isNotEmpty() && it.host !in wrongTvs }
     }
 
@@ -131,6 +135,7 @@ class TvConnection(
                     _state.value = ConnectionState(Phase.CONNECTED, status)
                     if (!wasConnected) {
                         wasConnected = true
+                        expected = location.copy(network = null)
                         retry.tryReceive()
                         onConnected(location)
                     }

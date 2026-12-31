@@ -8,11 +8,10 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStore
+import com.tvremote.androidtv.DiscoveredTv
 import com.tvremote.androidtv.SavedTv
 import com.tvremote.app.proto.SavedTvList
 import com.tvremote.app.proto.SavedTvRecord
-import com.tvremote.app.proto.ShortcutList
-import com.tvremote.app.proto.ShortcutRecord
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -29,43 +28,34 @@ internal val Context.savedTvFile: DataStore<SavedTvList> by dataStore(
     produceMigrations = { listOf(PocPairings(it)) },
 )
 
-/** [link] is opened on the TV, which picks the app for it. */
-data class Shortcut(val name: String, val link: String)
-
-/** Each of these opened its app on a real TV. YouTube Music is missing because no link opens it. */
-internal val readyShortcuts = listOf(
-    Shortcut("YouTube", "https://www.youtube.com"),
-    Shortcut("Netflix", "https://www.netflix.com/title"),
-    Shortcut("Prime Video", "https://app.primevideo.com"),
-    Shortcut("Hotstar", "https://www.hotstar.com"),
-    Shortcut("Spotify", "spotify://"),
-    Shortcut("Apple TV", "https://tv.apple.com"),
-)
-
-private val firstShortcuts = readyShortcuts.take(3)
-
 internal data class Saved(
-    /** Most recently used first. */
     val tvs: List<SavedTv> = emptyList(),
-    val shortcuts: List<Shortcut> = firstShortcuts,
     val isSwipePad: Boolean = false,
+    /** Key of the TV the user chose last, empty when unknown. */
+    val lastUsed: String = "",
 )
 
-private val SavedTvList.shortcutsOrFirst
-    get() = shortcuts?.items?.map { Shortcut(it.name, it.link) } ?: firstShortcuts
+/** The search does not tell a TV's key, so this takes both: another TV may have the same name or an old address. */
+internal fun List<SavedTv>.paired(tv: DiscoveredTv): SavedTv? = find { it.name == tv.name && it.host == tv.host }
+
+internal fun List<SavedTv>.hasTwin(tv: SavedTv): Boolean = any { it.key != tv.key && it.title == tv.title }
 
 internal class SavedTvStore(private val file: DataStore<SavedTvList>) {
     val saved: Flow<Saved> = file.data.map { list ->
-        Saved(list.tvs.map { SavedTv(it.key, it.name, it.host, it.label) }, list.shortcutsOrFirst, list.swipe_pad)
+        Saved(list.tvs.map { SavedTv(it.key, it.name, it.host, it.label) }, list.swipe_pad, list.last_used)
     }
 
-    /** Adds or updates the TV and makes it the most recently used one. Keeps the label the user gave it. */
+    /** Adds or updates the TV. Keeps its place and the label the user gave it. */
     suspend fun save(tv: SavedTv) {
         file.updateData { list ->
-            val (old, others) = list.tvs.partition { it.key == tv.key }
-            val label = old.firstOrNull()?.label ?: tv.label
-            list.copy(tvs = listOf(SavedTvRecord(tv.key, tv.name, tv.host, label)) + others)
+            val new = SavedTvRecord(tv.key, tv.name, tv.host, tv.label)
+            val isKnown = list.tvs.any { it.key == tv.key }
+            list.copy(tvs = if (isKnown) list.tvs.map { if (it.key == tv.key) new.copy(label = it.label) else it } else list.tvs + new)
         }
+    }
+
+    suspend fun use(key: String) {
+        file.updateData { it.copy(last_used = key) }
     }
 
     suspend fun rename(key: String, label: String) {
@@ -74,12 +64,6 @@ internal class SavedTvStore(private val file: DataStore<SavedTvList>) {
 
     suspend fun forget(key: String) {
         file.updateData { list -> list.copy(tvs = list.tvs.filter { it.key != key }) }
-    }
-
-    suspend fun editShortcuts(edit: (List<Shortcut>) -> List<Shortcut>) {
-        file.updateData { list ->
-            list.copy(shortcuts = ShortcutList(edit(list.shortcutsOrFirst).map { ShortcutRecord(it.name, it.link) }))
-        }
     }
 
     suspend fun useSwipePad(isSwipePad: Boolean) {
@@ -101,15 +85,6 @@ internal object SavedTvListSerializer : Serializer<SavedTvList> {
 
     override suspend fun writeTo(t: SavedTvList, output: OutputStream) = SavedTvList.ADAPTER.encode(output, t)
 }
-
-internal fun List<Shortcut>.moved(shortcut: Shortcut, by: Int): List<Shortcut> {
-    val from = indexOf(shortcut)
-    val to = from + by
-    return if (from < 0 || to !in indices) this else toMutableList().apply { add(to, removeAt(from)) }
-}
-
-/** People type "netflix.com", but the TV only opens complete links. */
-internal fun completeLink(typed: String): String = typed.trim().let { if (it.isEmpty() || ':' in it) it else "https://$it" }
 
 /** shortcut: carries over pairings of the proof of concept, delete before the first release */
 private class PocPairings(context: Context) : DataMigration<SavedTvList> {
