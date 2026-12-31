@@ -20,12 +20,15 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.animation.doOnEnd
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.splashscreen.SplashScreenViewProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tvremote.app.ui.RemoteApp
 
 /** Into the splash motion: the ball has flicked and all but stopped. */
-private const val BALL_SETTLED_MILLIS = 1_815L
+private const val BALL_SETTLED_MILLIS = 2_065L
+private const val SPLASH_FADE_MILLIS = 300L
 
 class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<RemoteViewModel>()
@@ -40,7 +43,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen().setKeepOnScreenCondition(::isBallMoving)
+        installSplashScreen().apply {
+            setKeepOnScreenCondition(::isBallMoving)
+            setOnExitAnimationListener(::fadeOut)
+        }
         super.onCreate(savedInstanceState)
         // The app is always dark, so the clock and battery have to stay light even in the phone's light mode.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
@@ -57,6 +63,18 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
+    }
+
+    /** The ball is drawn in a layer of its own, which does not fade along with the rest by itself. */
+    private fun fadeOut(splash: SplashScreenViewProvider) {
+        ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = SPLASH_FADE_MILLIS
+            addUpdateListener {
+                splash.view.alpha = it.animatedValue as Float
+                splash.iconView.alpha = it.animatedValue as Float
+            }
+            doOnEnd { splash.remove() }
+        }.start()
     }
 
     /** Counted from the start of the process, so that only a cold start waits. Before Android 12 the picture is still. */
