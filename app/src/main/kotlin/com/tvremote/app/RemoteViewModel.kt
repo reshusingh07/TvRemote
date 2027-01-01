@@ -10,8 +10,10 @@ import com.tvremote.androidtv.AtvAddress
 import com.tvremote.androidtv.AtvException
 import com.tvremote.androidtv.AtvPairing
 import com.tvremote.androidtv.AtvSession
+import com.tvremote.androidtv.ClientIdentity
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.DiscoveredTv
+import com.tvremote.androidtv.KeyAction
 import com.tvremote.androidtv.Phase
 import com.tvremote.androidtv.SavedTv
 import com.tvremote.androidtv.TvConnection
@@ -20,10 +22,14 @@ import com.tvremote.androidtv.loadKeystoreIdentity
 import com.tvremote.androidtv.networkArrivals
 import java.io.IOException
 import javax.net.SocketFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,24 +38,55 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal enum class Voice {
+    OFF,
+
+    /** Waiting for the TV. The microphone is still off. */
+    STARTING,
+    LISTENING,
+
+    /** The TV has heard enough and is still showing its voice search. */
+    PROCESSING,
+
+    /** The TV has moved on. It never tells whether it understood. */
+    DONE,
+    FAILED,
+}
+
+private const val ASSISTANT = "com.google.android.katniss"
+
+/** Often the TV is faster than this, which would only flicker. */
+private const val PROCESSING_MIN_MILLIS = 450L
+private const val PROCESSING_MAX_MILLIS = 2_000L
+private const val DONE_MILLIS = 700L
 
 internal data class RemoteState(
     /** Null until the storage has been read. */
     val saved: Saved? = null,
     val nearby: List<DiscoveredTv> = emptyList(),
     val isChoosingTv: Boolean = false,
+    val isListOpen: Boolean = false,
     /** The TV asked to pair, whether or not it is showing its code yet. */
     val pairingWith: DiscoveredTv? = null,
     val awaitingCode: Boolean = false,
-    val wrongCode: Boolean = false,
+    /** Counted, so that a second wrong code can be told from the first. */
+    val wrongCodes: Int = 0,
     val pairingFailed: Boolean = false,
+    /** Key of a TV that was just paired and is called the same as another one. */
+    val needsName: String? = null,
     val currentKey: String? = null,
     val connection: ConnectionState = ConnectionState(),
+    val voice: Voice = Voice.OFF,
 ) {
-    val current: SavedTv? get() = saved?.tvs?.let { tvs -> tvs.find { it.key == currentKey } ?: tvs.firstOrNull() }
+    val current: SavedTv?
+        get() = saved?.run { tvs.find { it.key == currentKey } ?: tvs.find { it.key == lastUsed } ?: tvs.firstOrNull() }
 }
 
 internal enum class Screen { WELCOME, CHOOSE_TV, ENTER_CODE, REMOTE }
@@ -59,20 +96,28 @@ internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
     state.saved == null -> null
     !isAllowed -> Screen.WELCOME
     state.awaitingCode -> Screen.ENTER_CODE
-    state.isChoosingTv -> Screen.CHOOSE_TV
-    state.saved.tvs.isEmpty() -> Screen.WELCOME
+    state.isChoosingTv || state.saved.tvs.isEmpty() -> Screen.CHOOSE_TV
     else -> Screen.REMOTE
 }
 
-internal class RemoteViewModel(application: Application) : AndroidViewModel(application) {
+/** [openSession] replaces the real connection, null uses the TV's address and the phone's identity. */
+internal class RemoteViewModel @JvmOverloads constructor(
+    application: Application,
+    loadIdentity: suspend () -> ClientIdentity = ::loadKeystoreIdentity,
+    private val openSession: ((tv: SavedTv, location: DiscoveredTv) -> AtvSession)? = null,
+) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(RemoteState())
     val state: StateFlow<RemoteState> = _state.asStateFlow()
+
+    /** From 0 to 1. Apart from [state], because it changes 50 times a second. */
+    val voiceLevel: StateFlow<Float> get() = _voiceLevel
+    private val _voiceLevel = MutableStateFlow(0f)
 
     private val isDebugBuild = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val store = SavedTvStore(application.savedTvFile)
     private val identity = viewModelScope.async(Dispatchers.IO) {
         val start = SystemClock.elapsedRealtime()
-        loadKeystoreIdentity().also { log("Identity ready in ${SystemClock.elapsedRealtime() - start} ms") }
+        loadIdentity().also { log("Identity ready in ${SystemClock.elapsedRealtime() - start} ms") }
     }
 
     private var openedAt = 0L
@@ -82,6 +127,8 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     @Volatile
     private var connection: TvConnection? = null
     private var pairing: AtvPairing? = null
+    private var checking: Job? = null
+    private var speaking: Job? = null
 
     init {
         viewModelScope.launch {
@@ -105,7 +152,7 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
                 }
             }
             launch {
-                _state.map { it.connection.phase != Phase.CONNECTED || it.isChoosingTv }
+                _state.map { it.connection.phase != Phase.CONNECTED || it.isChoosingTv || it.isListOpen }
                     .distinctUntilChanged()
                     .collectLatest { needed -> if (needed) search() }
             }
@@ -116,7 +163,7 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
 
     fun stop() {
         running?.cancel()
-        connecting?.cancel()
+        hangUp()
     }
 
     fun chooseTv() = _state.update { it.copy(isChoosingTv = true, pairingFailed = false) }
@@ -126,9 +173,12 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
         if (_state.value.pairingWith != null) cancelPairing()
     }
 
+    /** The list shows which TVs are around, so the search has to run meanwhile. */
+    fun showList(isOpen: Boolean) = _state.update { it.copy(isListOpen = isOpen) }
+
     /** A TV that is already paired only needs connecting. */
     fun choose(tv: DiscoveredTv) {
-        val known = _state.value.saved?.tvs?.find { it.name == tv.name && it.host == tv.host }
+        val known = _state.value.saved?.tvs?.paired(tv)
         if (known == null) return pair(tv)
         _state.update { it.copy(isChoosingTv = false) }
         connect(known)
@@ -154,11 +204,31 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     }
 
     fun connect(tv: SavedTv) {
+        if (_state.value.pairingWith != null) viewModelScope.launch { closePairing() }
+        viewModelScope.launch { store("remember ${tv.name}") { use(tv.key) } }
         val previous = connecting
+        hangUp()
+        // Right away, or leaving the app now would bring back the old TV.
+        _state.update { it.copy(currentKey = tv.key, connection = ConnectionState(Phase.CONNECTING)) }
         connecting = viewModelScope.launch {
-            previous?.cancelAndJoin()
+            // Also when this one is cancelled itself, so that the next one waits for all of them.
+            withContext(NonCancellable) { previous?.join() }
+            ensureActive()
             keepConnected(tv)
         }
+    }
+
+    /** Until the user connects again, or leaves the app and comes back. */
+    fun disconnect() {
+        hangUp()
+        _state.update { it.copy(connection = ConnectionState()) }
+    }
+
+    /** Keys are refused right away, because the old TV may no longer get them. */
+    private fun hangUp() {
+        connecting?.cancel()
+        speaking?.cancel()
+        connection = null
     }
 
     private suspend fun keepConnected(tv: SavedTv) {
@@ -169,8 +239,8 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
             open = { location ->
                 startedAt = SystemClock.elapsedRealtime()
                 log("Trying ${location.host} network=${location.network}")
-                val address = location.address()
-                AtvSession(address, identity.await(), tv.key, onMessage = { if (isDebugBuild) log("TV: $it") })
+                openSession?.invoke(tv, location)
+                    ?: AtvSession(location.address(), identity.await(), tv.key, onMessage = { if (isDebugBuild) log("TV: $it") })
             },
             onConnected = { location ->
                 val now = SystemClock.elapsedRealtime()
@@ -185,10 +255,12 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
             },
         )
         connection = next
+        // Until this one has ended, the user may already have chosen another TV.
+        fun show(now: ConnectionState) = _state.update { if (it.currentKey == tv.key) it.copy(connection = now) else it }
         val watcher = viewModelScope.launch {
             next.state.collect { now ->
                 if (now.phase != _state.value.connection.phase) log("State: ${now.phase}")
-                _state.update { it.copy(currentKey = tv.key, connection = now) }
+                show(now)
             }
         }
         try {
@@ -196,7 +268,7 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
         } finally {
             watcher.cancel()
             connection = null
-            _state.update { it.copy(connection = next.state.value) }
+            show(next.state.value)
         }
     }
 
@@ -204,9 +276,12 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
         viewModelScope.launch {
             val wasCurrent = _state.value.current?.key == tv.key
             // Joined, because a connection that is just starting would save the TV again.
-            if (wasCurrent) connecting?.cancelAndJoin()
+            if (wasCurrent) {
+                connecting?.cancelAndJoin()
+                // Whatever was wrong with this TV says nothing about the next one.
+                _state.update { it.copy(connection = ConnectionState()) }
+            }
             store("forget ${tv.name}") { forget(tv.key) }
-            if (wasCurrent) _state.value.saved?.tvs?.find { it.key != tv.key }?.let(::connect)
         }
     }
 
@@ -215,9 +290,7 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
         viewModelScope.launch { store("rename ${tv.name}") { rename(tv.key, label.trim()) } }
     }
 
-    fun editShortcuts(edit: (List<Shortcut>) -> List<Shortcut>) {
-        viewModelScope.launch { store("save the shortcuts") { editShortcuts(edit) } }
-    }
+    fun stopNaming() = _state.update { it.copy(needsName = null) }
 
     fun useSwipePad(isSwipePad: Boolean) {
         viewModelScope.launch { store("save the pad choice") { useSwipePad(isSwipePad) } }
@@ -240,7 +313,7 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
 
     private fun pair(tv: DiscoveredTv) {
         if (_state.value.pairingWith != null) return
-        connecting?.cancel()
+        hangUp()
         _state.update { it.copy(pairingWith = tv, pairingFailed = false) }
         viewModelScope.launch {
             var attempt: AtvPairing? = null
@@ -269,9 +342,12 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     fun submitCode(code: String) {
         val attempt = pairing ?: return
         val tv = _state.value.pairingWith ?: return
-        log("Sending code")
-        _state.update { it.copy(wrongCode = false) }
-        viewModelScope.launch {
+        val previous = checking
+        checking = viewModelScope.launch {
+            // One at a time, because the answers do not say which code they are for.
+            previous?.join()
+            if (pairing !== attempt) return@launch
+            log("Sending code")
             try {
                 val replaced = _state.value.takeIf { it.connection.phase == Phase.IDENTITY_CHANGED }
                     ?.current?.takeIf { it.name == tv.name }
@@ -279,12 +355,16 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
                 store.save(paired)
                 log("Paired with ${tv.name}")
                 if (replaced != null && replaced.key != paired.key) store.forget(replaced.key)
-                closePairing()
-                _state.update { it.copy(isChoosingTv = false) }
+                val saved = store.saved.first()
+                val twin = saved.tvs.find { it.key == paired.key }?.takeIf(saved.tvs::hasTwin)
+                closePairing {
+                    copy(saved = saved, currentKey = paired.key, connection = ConnectionState(), isChoosingTv = false, needsName = twin?.key)
+                }
                 connect(paired)
             } catch (e: AtvException.WrongCode) {
+                if (pairing !== attempt) return@launch
                 log("Wrong code")
-                _state.update { it.copy(wrongCode = true) }
+                _state.update { it.copy(wrongCodes = it.wrongCodes + 1) }
             } catch (e: IOException) {
                 if (pairing !== attempt) return@launch
                 log("Pairing failed: ${e.describe()}")
@@ -296,9 +376,52 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     /** Each of these is false when the TV did not get the command. */
     fun key(keyCode: Int): Boolean = send("key") { sendKey(keyCode) }
 
+    /** Every hold has to be ended, or the key stays down on the TV. */
+    fun hold(keyCode: Int, isHeld: Boolean): Boolean =
+        send("hold") { sendKey(keyCode, if (isHeld) KeyAction.HOLD_START else KeyAction.HOLD_END) }
+
     fun type(text: String): Boolean = send("text") { sendText(text) }
 
-    fun open(link: String): Boolean = send("link") { openLink(link) }
+    /** Lets the TV listen through this phone until it has heard enough. Called again meanwhile, it stops. */
+    fun speak() {
+        val previous = speaking
+        val isStop = previous?.isActive == true && _state.value.voice != Voice.DONE
+        previous?.cancel()
+        if (isStop) return
+        speaking = viewModelScope.launch {
+            // It may still be releasing the microphone.
+            previous?.join()
+            var end = Voice.FAILED
+            try {
+                show(Voice.STARTING)
+                val tv = connection
+                val sound = microphone(onLevel = { _voiceLevel.value = it })
+                    .onStart { show(Voice.LISTENING) }
+                    .onCompletion { _voiceLevel.value = 0f }
+                if (tv?.speak(sound) == true) {
+                    show(Voice.PROCESSING)
+                    delay(PROCESSING_MIN_MILLIS)
+                    withTimeoutOrNull(PROCESSING_MAX_MILLIS - PROCESSING_MIN_MILLIS) { tv.state.first { it.status.foregroundApp != ASSISTANT } }
+                    show(Voice.DONE)
+                    delay(DONE_MILLIS)
+                    end = Voice.OFF
+                } else {
+                    log("The TV did not listen until the end")
+                }
+            } catch (e: CancellationException) {
+                end = Voice.OFF
+                throw e
+            } catch (e: IOException) {
+                log("Voice failed: ${e.describe()}")
+            } finally {
+                show(end)
+            }
+        }
+    }
+
+    private fun show(voice: Voice) = _state.update { it.copy(voice = voice) }
+
+    fun forgetVoiceFailure() = _state.update { if (it.voice == Voice.FAILED) it.copy(voice = Voice.OFF) else it }
 
     private fun send(what: String, command: AtvSession.() -> Boolean): Boolean {
         val isSent = connection?.send(command) == true
@@ -312,20 +435,18 @@ internal class RemoteViewModel(application: Application) : AndroidViewModel(appl
     }
 
     /** Pairing again interrupts the connection, so an unfinished attempt has to bring it back. */
-    private suspend fun abandonPairing() {
-        closePairing()
+    private suspend fun abandonPairing(next: RemoteState.() -> RemoteState = { this }) {
+        closePairing(next)
         _state.value.current?.let(::connect)
     }
 
-    private suspend fun failPairing() {
-        abandonPairing()
-        _state.update { it.copy(isChoosingTv = true, pairingFailed = true) }
-    }
+    private suspend fun failPairing() = abandonPairing { copy(isChoosingTv = true, pairingFailed = true) }
 
-    private suspend fun closePairing() {
+    /** [next] is part of the same change, or another screen would show for a moment. */
+    private suspend fun closePairing(next: RemoteState.() -> RemoteState = { this }) {
         val old = pairing
         pairing = null
-        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCode = false) }
+        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCodes = 0).next() }
         withContext(Dispatchers.IO) { old?.close() }
     }
 

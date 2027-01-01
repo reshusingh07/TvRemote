@@ -1,6 +1,10 @@
 package com.tvremote.androidtv
 
 import com.squareup.wire.ProtoAdapter
+import com.tvremote.androidtv.proto.RemoteConfigure
+import com.tvremote.androidtv.proto.RemoteMessage
+import com.tvremote.androidtv.proto.RemoteSetActive
+import com.tvremote.androidtv.proto.RemoteStart
 import java.io.Closeable
 import java.io.File
 import java.net.ServerSocket
@@ -19,7 +23,7 @@ import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 
 /** Real TLS on localhost, asking for a client certificate like a TV does. [serve] runs once per connection. */
-internal class FakeTv(
+class FakeTv(
     private val identity: TestIdentity = TestIdentity.tv,
     acceptClient: Boolean = true,
     private val serve: Peer.() -> Unit,
@@ -69,7 +73,16 @@ internal class FakeTv(
     }
 }
 
-internal class TestIdentity private constructor(name: String) {
+/** What a TV says until the remote may be used. */
+fun FakeTv.Peer.greet() {
+    write(RemoteMessage.ADAPTER, RemoteMessage(remote_configure = RemoteConfigure(features = 639)))
+    read(RemoteMessage.ADAPTER)
+    write(RemoteMessage.ADAPTER, RemoteMessage(remote_set_active = RemoteSetActive()))
+    read(RemoteMessage.ADAPTER)
+    write(RemoteMessage.ADAPTER, RemoteMessage(remote_start = RemoteStart(started = true)))
+}
+
+class TestIdentity private constructor(name: String) {
     private val password = "password".toCharArray()
     private val store: KeyStore
 
@@ -86,6 +99,7 @@ internal class TestIdentity private constructor(name: String) {
         directory.deleteRecursively()
     }
 
+    val fingerprint get() = certificate.keyFingerprint()
     val certificate get() = store.getCertificate("key") as X509Certificate
     val client get() = ClientIdentity(store.getKey("key", password) as PrivateKey, certificate)
     val keyManagers

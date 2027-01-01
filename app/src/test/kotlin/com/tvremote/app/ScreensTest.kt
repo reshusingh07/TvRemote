@@ -19,9 +19,10 @@ class ScreensTest {
     }
 
     @Test
-    fun `the first time goes through welcome, choosing and the code to the remote`() {
+    fun `the first time goes from choosing through the code to the remote, after the permission`() {
         val new = RemoteState(saved = Saved())
-        assertEquals(Screen.WELCOME, new.screen())
+        assertEquals(Screen.WELCOME, new.screen(isAllowed = false))
+        assertEquals(Screen.CHOOSE_TV, new.screen())
         assertEquals(Screen.CHOOSE_TV, new.copy(isChoosingTv = true).screen())
         assertEquals(Screen.CHOOSE_TV, new.copy(isChoosingTv = true, pairingWith = pairing).screen())
         assertEquals(Screen.ENTER_CODE, new.copy(isChoosingTv = true, pairingWith = pairing, awaitingCode = true).screen())
@@ -37,7 +38,10 @@ class ScreensTest {
 
     @Test
     fun `the remote falls back to the last used TV when the current one is forgotten`() {
-        assertEquals(tv, paired.copy(currentKey = "forgotten").current)
+        val other = tv.copy(key = "key-2")
+        assertEquals(other, RemoteState(saved = Saved(listOf(tv, other), lastUsed = other.key), currentKey = "forgotten").current)
+        // Lists from before the last used TV was saved have it first.
+        assertEquals(tv, RemoteState(saved = Saved(listOf(tv, other))).current)
         assertEquals(null, RemoteState(saved = Saved(), currentKey = "forgotten").current)
     }
 }

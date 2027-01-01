@@ -11,6 +11,9 @@ import com.tvremote.androidtv.proto.RemoteKeyInject
 import com.tvremote.androidtv.proto.RemoteMessage
 import com.tvremote.androidtv.proto.RemotePingResponse
 import com.tvremote.androidtv.proto.RemoteSetActive
+import com.tvremote.androidtv.proto.RemoteTextFieldStatus
+import com.tvremote.androidtv.proto.RemoteVoiceBegin
+import com.tvremote.androidtv.proto.RemoteVoiceEnd
 import java.io.IOException
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -25,15 +28,25 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okio.ByteString.Companion.toByteString
 
 data class Volume(val level: Int, val max: Int, val muted: Boolean)
+
+/** The text box that is in use on the TV. Every report has another [counter], also when the text is the same. */
+data class TextBox(val counter: Int, val label: String, val text: String)
 
 data class AtvStatus(
     val ready: Boolean = false,
@@ -41,9 +54,17 @@ data class AtvStatus(
     val poweredOn: Boolean? = null,
     val volume: Volume? = null,
     val foregroundApp: String? = null,
+    val textBox: TextBox? = null,
     val features: Int = 0,
     val lastRejected: String? = null,
-)
+) {
+    val hasVoice: Boolean get() = features and VOICE != 0
+}
+
+/** In samples of 16 bits per second, one channel. */
+const val VOICE_SAMPLE_RATE = 16_000
+
+private const val VOICE = 8
 
 enum class KeyAction { PRESS, HOLD_START, HOLD_END }
 
@@ -64,6 +85,11 @@ class AtvSession(
     @Volatile
     private var outbox: Channel<RemoteMessage>? = null
     private val textField = TextFieldCounters()
+
+    /** A TV also asks for sound whenever one of its apps records. Only what the user started may be answered. */
+    @Volatile
+    private var isVoiceWanted = false
+    private val voiceSession = MutableStateFlow<Int?>(null)
 
     @Volatile
     private var lastHeardAt: Long? = null
@@ -152,7 +178,10 @@ class AtvSession(
         return send(RemoteMessage(remote_key_inject = RemoteKeyInject(keyCode, direction)))
     }
 
-    /** Types into the focused field. Whether it appends or replaces depends on the TV app. */
+    /**
+     * Types into the focused field. Whether it appends or replaces depends on the TV app.
+     * Right after a delete key a real TV garbles it, so wait until [AtvStatus.textBox] shows the deletion.
+     */
     fun sendText(text: String): Boolean {
         val edit = RemoteEditInfo(insert = 1, text_field_status = RemoteImeObject(text.length, text.length, text))
         return send(RemoteMessage(remote_ime_batch_edit = RemoteImeBatchEdit(textField.ime, textField.field, listOf(edit))))
@@ -162,6 +191,30 @@ class AtvSession(
     fun openLink(link: String): Boolean =
         // The TV answers an empty link by dropping the connection.
         link.isNotBlank() && send(RemoteMessage(remote_app_link_launch_request = RemoteAppLinkLaunchRequest(link)))
+
+    /**
+     * Opens the TV's voice search and lets it hear [sound] until it has heard enough. One at a time.
+     * [sound] is only collected once the TV listens. False when it does not, or when the connection is lost meanwhile.
+     */
+    suspend fun speak(sound: Flow<ByteArray>): Boolean {
+        isVoiceWanted = true
+        try {
+            if (!status.value.hasVoice || !sendKey(KEYCODE_SEARCH)) return false
+            val id = withTimeoutOrNull(VOICE_START_LIMIT) { voiceSession.filterNotNull().first() } ?: return false
+            send(RemoteMessage(remote_voice_begin = RemoteVoiceBegin(id, VOICE_SAMPLE_RATE, CHANNEL_IN_MONO, ENCODING_PCM_16BIT)))
+            try {
+                withTimeoutOrNull(SPEECH_LIMIT) {
+                    sound.takeWhile { voiceSession.value == id && send(RemoteMessage(remote_voice_payload = it.toByteString())) }.collect()
+                }
+            } finally {
+                if (voiceSession.value == id) send(RemoteMessage(remote_voice_end = RemoteVoiceEnd(id)))
+            }
+            return outbox != null
+        } finally {
+            isVoiceWanted = false
+            voiceSession.value = null
+        }
+    }
 
     private fun send(message: RemoteMessage): Boolean = outbox?.trySend(message)?.isSuccess == true
 
@@ -183,16 +236,34 @@ class AtvSession(
         message.remote_set_volume_level?.let { volume ->
             _status.update { it.copy(volume = Volume(volume.volume_level, volume.volume_max, volume.volume_muted)) }
         }
-        message.remote_ime_key_inject?.app_info?.let { app ->
-            _status.update { it.copy(foregroundApp = app.app_package) }
+        message.remote_ime_key_inject?.let { ime ->
+            // Without a text field when the last one was closed.
+            _status.update { it.copy(foregroundApp = ime.app_info?.app_package ?: it.foregroundApp, textBox = ime.text_field_status?.toTextBox()) }
         }
+        message.remote_ime_show_request?.remote_text_field_status?.let { field ->
+            _status.update { it.copy(textBox = field.toTextBox()) }
+        }
+        message.remote_voice_begin?.let {
+            if (isVoiceWanted) {
+                isVoiceWanted = false
+                voiceSession.value = it.session_id
+            }
+        }
+        message.remote_voice_payload?.let { voiceSession.compareAndSet(RemoteVoiceEnd.ADAPTER.decode(it).session_id, null) }
         message.remote_error?.let { error -> _status.update { it.copy(lastRejected = error.message.toString()) } }
         return null
     }
 
+    private fun RemoteTextFieldStatus.toTextBox() = TextBox(counter_field, label, value_)
+
     private companion object {
-        // Ping, keys, text input, power state, volume, app links.
-        const val WANTED_FEATURES = 1 or 2 or 4 or 32 or 64 or 512
+        // Ping, keys, text input, voice, power state, volume, app links.
+        const val WANTED_FEATURES = 1 or 2 or 4 or VOICE or 32 or 64 or 512
+        const val KEYCODE_SEARCH = 84
+        const val CHANNEL_IN_MONO = 16
+        const val ENCODING_PCM_16BIT = 2
+        val VOICE_START_LIMIT = 5.seconds
+        val SPEECH_LIMIT = 10.seconds
     }
 }
 
