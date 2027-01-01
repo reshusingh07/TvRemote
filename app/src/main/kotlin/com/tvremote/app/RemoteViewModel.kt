@@ -382,8 +382,6 @@ internal class RemoteViewModel @JvmOverloads constructor(
 
     fun type(text: String): Boolean = send("text") { sendText(text) }
 
-    fun open(link: String): Boolean = send("link") { openLink(link) }
-
     /** Lets the TV listen through this phone until it has heard enough. Called again meanwhile, it stops. */
     fun speak() {
         val previous = speaking

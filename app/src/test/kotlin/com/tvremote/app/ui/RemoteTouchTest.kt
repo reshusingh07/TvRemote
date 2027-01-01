@@ -25,6 +25,7 @@ import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 class RemoteTouchTest {
@@ -146,6 +147,29 @@ class RemoteTouchTest {
         showRemote(features = 615)
         key("Voice search").assertDoesNotExist()
         key("Home").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h731dp-port-xhdpi")
+    fun `a second finger can swipe while the first holds a volume key`() {
+        padMode = PadMode.SWIPE
+        showRemote()
+        val volume = key("Volume up").fetchSemanticsNode().boundsInRoot.center
+        val pad = rule.onNodeWithContentDescription("Touchpad", substring = true).fetchSemanticsNode().boundsInRoot.center
+        rule.onRoot().performTouchInput { down(0, volume) }
+        pass(1_000)
+        rule.onRoot().performTouchInput {
+            down(1, pad)
+            moveBy(1, Offset(200f, 0f))
+            up(1)
+        }
+        pass(500)
+        rule.onRoot().performTouchInput { up(0) }
+        rule.waitForIdle()
+        assertEquals(1, presses.count { it.code == KeyEvent.KEYCODE_DPAD_RIGHT })
+        val swiped = presses.indexOfFirst { it.code == KeyEvent.KEYCODE_DPAD_RIGHT }
+        assertTrue(presses.take(swiped).any { it.isRepeat } && presses.drop(swiped + 1).any { it.isRepeat }, "$presses")
+        assertNoMorePresses()
     }
 
     @Test

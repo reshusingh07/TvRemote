@@ -71,7 +71,7 @@ internal fun KeyboardScreen(
     LaunchedEffect(mirror) { mirror.run({ latestBox }, { latestOnType(it) }, { latestOnKey(it) }) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    ScreenSurface { modifier ->
+    ScreenSurface(RemoteDimens.remotePadding, Ambient.MOVING) { modifier ->
         Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
             Header(tvName, connection, padMode, actions, tvAddress)
             TypedText(text, onEnter = mirror::enter, Modifier.weight(1f).focusRequester(focus))

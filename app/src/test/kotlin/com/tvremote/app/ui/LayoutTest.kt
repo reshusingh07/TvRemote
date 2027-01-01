@@ -4,8 +4,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -23,6 +25,7 @@ import com.tvremote.androidtv.Volume
 import com.tvremote.app.Voice
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.runner.RunWith
@@ -67,19 +70,66 @@ class LayoutTest {
     fun `everything fits on the phone without scrolling`() {
         showRemote()
         rule.onNodeWithContentDescription("Power").assertIsDisplayed()
-        rule.onNodeWithContentDescription("JioHotstar").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Volume up").assertIsDisplayed()
+        assertEquals(bounds("Volume down").width, bounds("Volume up").width, absoluteTolerance = 1f)
         assertTouchTargets()
     }
 
-    @Test
-    @Config(qualifiers = "w360dp-h780dp-port-xxhdpi")
-    fun `the touchpad has the size it was designed for and everything still fits`() {
+    private fun bounds(label: String) = rule.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+
+    private fun assertTouchpad(width: Int, height: Int) {
         showRemote { PadMode.SWIPE }
-        val touchpad = rule.onNodeWithContentDescription("Touchpad. Swipe to navigate, hold to repeat, tap to select.").fetchSemanticsNode().boundsInRoot.size
-        assertEquals(with(rule.density) { Size(296.dp.toPx(), 363.dp.toPx()) }, touchpad)
-        rule.onNodeWithContentDescription("Power").assertIsDisplayed()
-        rule.onNodeWithContentDescription("JioHotstar").assertIsDisplayed()
+        val touchpad = bounds("Touchpad. Swipe to navigate, hold to repeat, tap to select.")
+        assertEquals(with(rule.density) { width.dp.toPx() }, touchpad.width, absoluteTolerance = 1f)
+        assertEquals(with(rule.density) { height.dp.toPx() }, touchpad.height, absoluteTolerance = 1f)
+        assertEquals(touchpad.left, bounds("Back").left)
+        assertEquals(touchpad.right, bounds("Power").right)
+        val scrolls = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        assertEquals(0f, rule.onNode(scrolls).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue())
         assertTouchTargets()
+    }
+
+    // The height a phone of 780 dp has left between its status bar and gesture bar.
+    @Test
+    @Config(qualifiers = "w360dp-h731dp-port-xxhdpi")
+    fun `the touchpad has the size it was designed for and everything still fits`() = assertTouchpad(328, 525)
+
+    @Test
+    @Config(qualifiers = "w320dp-h533dp-port-xhdpi")
+    fun `the touchpad leaves room for every key on a small phone`() = assertTouchpad(288, 341)
+
+    @Test
+    @Config(qualifiers = "w360dp-h731dp-port-xxhdpi")
+    fun `the D-pad keeps its own size next to the larger touchpad`() {
+        showRemote()
+        val size = with(rule.density) { 296.dp.toPx() }
+        assertEquals(size, bounds("Right").right - bounds("Left").left, absoluteTolerance = 1f)
+        assertEquals(size, bounds("Down").bottom - bounds("Up").top, absoluteTolerance = 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-port-xhdpi")
+    fun `the touchpad does not become a strip on a tablet`() {
+        showRemote { PadMode.SWIPE }
+        val touchpad = bounds("Touchpad. Swipe to navigate, hold to repeat, tap to select.")
+        assertEquals(1.6f, touchpad.height / touchpad.width, absoluteTolerance = 0.01f)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h731dp-port-xxhdpi")
+    fun `no two keys overlap`() {
+        var padMode by mutableStateOf(PadMode.SWIPE)
+        showRemote { padMode }
+        for (mode in PadMode.entries) {
+            padMode = mode
+            rule.waitForIdle()
+            // The quarters of the D-pad and its OK are cut to shape, so only their rectangles overlap.
+            val arrows = PadKey.entries.map { it.name.lowercase() }
+            val keys = rule.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+                .filter { it.config.getOrNull(SemanticsProperties.ContentDescription)?.single()?.lowercase() !in arrows }
+                .map { it.boundsInRoot }
+            for ((i, key) in keys.withIndex()) for (other in keys.drop(i + 1)) assertFalse(key.overlaps(other), "$key and $other in $mode")
+        }
     }
 
     @Test
@@ -87,7 +137,7 @@ class LayoutTest {
     fun `everything still fits when the keyboard can be opened`() {
         showRemote(textBox = TextBox(counter = 1, label = "Search", text = "")) { PadMode.SWIPE }
         rule.onNodeWithText("Open keyboard").assertIsDisplayed()
-        rule.onNodeWithContentDescription("JioHotstar").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Volume up").assertIsDisplayed()
     }
 
     @Test
@@ -95,7 +145,7 @@ class LayoutTest {
     fun `the other keys stay in place when the pad changes`() {
         var padMode by mutableStateOf(PadMode.ARROWS)
         showRemote { padMode }
-        fun places() = listOf("Back", "Voice search", "Mute", "Volume up", "JioHotstar")
+        fun places() = listOf("Back", "Voice search", "Mute", "Volume up")
             .map { rule.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
         val before = places()
         padMode = PadMode.SWIPE
@@ -107,7 +157,7 @@ class LayoutTest {
     @Config(qualifiers = "w320dp-h533dp-port-hdpi")
     fun `a small phone with the largest text reaches every key by scrolling`() {
         showRemote(fontScale = 2f, phase = Phase.UNREACHABLE)
-        for (label in listOf("Up", "Down", "Left", "Right", "Back", "Voice search", "Volume up", "JioHotstar")) {
+        for (label in listOf("Up", "Down", "Left", "Right", "Back", "Voice search", "Volume up")) {
             rule.onNodeWithContentDescription(label).performScrollTo().assertIsDisplayed()
         }
         assertTouchTargets()
@@ -117,7 +167,7 @@ class LayoutTest {
     @Config(qualifiers = "w320dp-h533dp-port-hdpi")
     fun `a small phone with the largest text reaches every key below the touchpad`() {
         showRemote(fontScale = 2f) { PadMode.SWIPE }
-        for (label in listOf("Back", "Voice search", "Mute", "Volume down", "Volume up", "JioHotstar")) {
+        for (label in listOf("Back", "Voice search", "Mute", "Volume down", "Volume up")) {
             rule.onNodeWithContentDescription(label).performScrollTo().assertIsDisplayed()
         }
         assertTouchTargets()
@@ -154,24 +204,5 @@ class LayoutTest {
             rule.waitForIdle()
             assertEquals(before, places(), "$next")
         }
-    }
-
-    @Test
-    fun `each app key is as tall as the volume keys and opens its app`() {
-        val opened = mutableListOf<Shortcut>()
-        rule.setContent {
-            RemoteTheme {
-                RemoteScreen("TV", ConnectionState(Phase.CONNECTED), PadMode.SWIPE, isPairing = false, RemoteActions(onShortcut = { opened += it }))
-            }
-        }
-        fun height(name: String) = rule.onNodeWithContentDescription(name).fetchSemanticsNode().size.height
-        fun width(name: String) = rule.onNodeWithContentDescription(name).fetchSemanticsNode().size.width
-        assertEquals(width("Volume down").toFloat(), width("Volume up").toFloat(), absoluteTolerance = 1f)
-        for (name in listOf("YouTube", "Netflix", "Prime Video", "JioHotstar")) {
-            rule.onNodeWithContentDescription(name).performScrollTo().performClick()
-            assertEquals(height("Volume up"), height(name), name)
-        }
-        assertEquals<List<Shortcut>>(Shortcut.entries, opened)
-        assertTouchTargets()
     }
 }

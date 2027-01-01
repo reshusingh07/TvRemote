@@ -14,9 +14,9 @@
     <string name="key_volume_down">Volume down</string>
     <string name="key_volume_up">Volume up</string>
     <string name="key_voice">Voice search</string>
-    <string name="voice_starting">Starting</string>
-    <string name="voice_listening">Listening</string>
-    <string name="voice_processing">Processing</string>
+    <string name="voice_starting">Starting…</string>
+    <string name="voice_listening">Listening…</string>
+    <string name="voice_processing">Processing…</string>
     <string name="voice_done">Done</string>
     <string name="voice_failed">Voice search didn’t start. Try again.</string>
     <string name="microphone_title">Allow the microphone</string>
@@ -25,8 +25,8 @@
     <string name="pad_arrows">D-pad control</string>
     <string name="pad_swipe">Swipe control</string>
     <string name="touchpad_description">Touchpad. Swipe to navigate, hold to repeat, tap to select.</string>
-    <string name="touchpad_hint_swipe">Swipe to navigate</string>
-    <string name="touchpad_hint_tap">Tap to select</string>
+    <!-- Can only break after the dot. -->
+    <string name="touchpad_hint">Swipe\u00A0to\u00A0navigate\u00A0· Tap\u00A0to\u00A0select</string>
 
     <string name="status_connected">Connected</string>
     <string name="status_asleep">Asleep</string>

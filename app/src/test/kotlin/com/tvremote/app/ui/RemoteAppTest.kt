@@ -256,7 +256,7 @@ class RemoteAppTest {
     fun `the lit microphone stays in sight when a text box opens`() {
         val status = withVoice.connection.status.copy(textBox = TextBox(1, "Search", "lofi"))
         showApp(withVoice.copy(connection = ConnectionState(Phase.CONNECTED, status), voice = Voice.LISTENING))
-        for ((voice, description) in listOf(Voice.LISTENING to "Listening", Voice.PROCESSING to "Processing", Voice.DONE to "Done", Voice.STARTING to "Starting")) {
+        for ((voice, description) in listOf(Voice.LISTENING to "Listening…", Voice.PROCESSING to "Processing…", Voice.DONE to "Done", Voice.STARTING to "Starting…")) {
             state = state.copy(voice = voice)
             rule.onNode(hasStateDescription(description)).assertExists()
         }

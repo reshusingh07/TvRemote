@@ -1,23 +1,32 @@
 package com.tvremote.app.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import com.tvremote.androidtv.AtvStatus
 import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.Phase
+import com.tvremote.app.Voice
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -35,7 +44,9 @@ class SwipePadTest {
     private val holds = mutableListOf<Pair<Int, Boolean>>()
     private var tvListens = true
     private var isShown by mutableStateOf(true)
+    private var isHintShown by mutableStateOf(true)
     private var padMode by mutableStateOf(PadMode.SWIPE)
+    private var voice by mutableStateOf(Voice.OFF)
     private val pad get() = rule.onNodeWithContentDescription("Touchpad. Swipe to navigate, hold to repeat, tap to select.")
 
     private fun showPad() = rule.setContent {
@@ -54,7 +65,10 @@ class SwipePadTest {
                         holds.add(code to isHeld)
                         tvListens
                     },
+                    onTouchpadUsed = { isHintShown = false },
                 ),
+                isTouchpadHintShown = isHintShown,
+                voice = voice,
             )
         }
     }
@@ -107,6 +121,32 @@ class SwipePadTest {
     }
 
     @Test
+    fun `the glow takes the place of the hint and leaves every gesture alone`() {
+        showPad()
+        val hint = rule.onNodeWithText("Tap\u00A0to\u00A0select", substring = true, useUnmergedTree = true)
+        val label = rule.onNodeWithText("Listening…", useUnmergedTree = true)
+        voice = Voice.LISTENING
+        rule.waitForIdle()
+        hint.assertDoesNotExist()
+        label.assertExists()
+        assertEquals(listOf(PadKey.DOWN.code to false), swipe(0f, 400f))
+        label.performTouchInput { down(center) }
+        pass(1_000)
+        label.performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(listOf(PadKey.OK.code to true, PadKey.OK.code to false), holds)
+        presses.clear()
+        pad.performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(PadKey.OK.code to false), presses)
+        isHintShown = true
+        voice = Voice.OFF
+        rule.waitForIdle()
+        hint.assertExists()
+        label.assertDoesNotExist()
+    }
+
+    @Test
     fun `a flick that arrives as a single movement still counts`() {
         showPad()
         touch {
@@ -143,8 +183,24 @@ class SwipePadTest {
     }
 
     @Test
+    fun `a press does not wait for the dot`() {
+        showPad()
+        rule.mainClock.autoAdvance = false
+        val start = rule.mainClock.currentTime
+        pad.performTouchInput {
+            down(center)
+            moveBy(Offset(100f, 0f), delayMillis = 0)
+            moveBy(Offset(0f, 200f), delayMillis = 0)
+        }
+        assertEquals(listOf(PadKey.RIGHT.code to false, PadKey.DOWN.code to false), presses)
+        assertEquals(start, rule.mainClock.currentTime)
+        touch { up() }
+    }
+
+    @Test
     fun `turning without lifting presses the new arrow at once and repeats that one`() {
         showPad()
+        rule.mainClock.autoAdvance = false
         touch {
             down(center)
             moveBy(Offset(100f, 0f))
@@ -169,19 +225,43 @@ class SwipePadTest {
     }
 
     @Test
-    fun `the hint goes away once the pad is used, and comes back with the pad`() {
+    fun `the hint goes away for good once the TV got something from the pad`() {
         showPad()
-        val hint = rule.onNodeWithText("Swipe to navigate", useUnmergedTree = true)
-        for (use in listOf<() -> Unit>({ pad.performClick() }, { swipe(150f, 0f) })) {
-            hint.assertExists()
-            use()
-            rule.waitForIdle()
-            hint.assertDoesNotExist()
-            padMode = PadMode.ARROWS
-            rule.waitForIdle()
-            padMode = PadMode.SWIPE
-            rule.waitForIdle()
+        val hint = rule.onNodeWithText("Tap\u00A0to\u00A0select", substring = true, useUnmergedTree = true)
+        fun changePadTwice() {
+            for (mode in listOf(PadMode.ARROWS, PadMode.SWIPE)) {
+                padMode = mode
+                rule.waitForIdle()
+            }
         }
+        tvListens = false
+        pad.performClick()
+        swipe(150f, 0f)
+        changePadTwice()
+        hint.assertExists()
+        tvListens = true
+        swipe(150f, 0f)
+        hint.assertDoesNotExist()
+        changePadTwice()
+        hint.assertDoesNotExist()
+    }
+
+    @Test
+    fun `a tap spreads from the finger, and a press without one from the middle`() {
+        lateinit var ripple: TapRipple
+        rule.setContent {
+            ripple = rememberTapRipple()
+            RemoteTheme { Box(Modifier.size(200.dp).testTag("pad").tapRipple(ripple) { _, _ -> }.clickable { ripple.start() }) }
+        }
+        val pad = rule.onNodeWithTag("pad")
+        val finger = Offset(30f, 40f)
+        pad.performTouchInput { click(finger) }
+        rule.waitForIdle()
+        assertEquals(finger, ripple.origin)
+        pad.performTouchInput { swipe(center, finger) }
+        pad.performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertEquals(Offset.Unspecified, ripple.origin)
     }
 
     private val heldAndReleased = listOf(PadKey.OK.code to true, PadKey.OK.code to false)
@@ -234,7 +314,7 @@ class SwipePadTest {
     }
 
     @Test
-    @Config(qualifiers = "w360dp-h440dp-port-480dpi")
+    @Config(qualifiers = "w360dp-h384dp-port-480dpi")
     fun `swiping up on a short phone does not scroll the page`() {
         showPad()
         val scrolls = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)

@@ -1,19 +1,15 @@
 package com.tvremote.app.ui
 
 import android.view.KeyEvent
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -29,9 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
@@ -40,9 +34,11 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -52,7 +48,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -67,14 +65,15 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
 import com.tvremote.app.R
+import com.tvremote.app.Voice
 import kotlin.math.abs
-import kotlinx.coroutines.launch
 
 internal enum class PadMode { ARROWS, SWIPE }
 
@@ -86,11 +85,12 @@ internal enum class PadKey(val code: Int, @StringRes val label: Int) {
     OK(KeyEvent.KEYCODE_DPAD_CENTER, R.string.key_ok),
 }
 
-internal const val MORPH_MILLIS = 300
+internal const val MORPH_MILLIS = 200
 private const val OK_FRACTION = 0.4f
 private const val ARROW_LIGHT_ALPHA = 0.12f
 
-private const val HINT_BIAS = 0.393f
+private const val HINT_BIAS = 0.38f
+private const val VOICE_LABEL_BIAS = 0.285f
 
 /** A quarter of a circle is this wide and half as high as the circle: the sine of 45 degrees. */
 private const val QUARTER_WIDTH = 0.7071f
@@ -124,42 +124,51 @@ private enum class Quarter(private val startDegrees: Float) : Shape {
     }
 }
 
-/** Its body changes between a circle and a rounded rectangle. Only one set of controls exists at any time. */
+/**
+ * Its body changes between a circle and a rounded rectangle. Only one set of controls exists at any time.
+ * [onUsed] is for what the TV got from the touchpad.
+ */
 @Composable
 internal fun Pad(
     mode: PadMode,
     onPress: (key: PadKey, isRepeat: Boolean) -> Boolean,
     onHold: (key: PadKey, isHeld: Boolean) -> Boolean,
     modifier: Modifier = Modifier,
+    isHintShown: Boolean = true,
+    onUsed: () -> Unit = {},
+    voice: Voice = Voice.OFF,
+    voiceLevel: () -> Float = { 0f },
 ) {
+    val glow = rememberVoiceGlow(voice, voiceLevel)
     val stretch = animateFloatAsState(if (mode == PadMode.SWIPE) 1f else 0f, tween(MORPH_MILLIS), label = "stretch")
-    val colors = MaterialTheme.colorScheme
     Box(
-        modifier.drawBehind {
+        modifier.drawWithCache {
             val amount = stretch.value
-            val circle = size.minDimension
-            val bodySize = Size(
-                lerp(circle, size.width - 2 * RemoteDimens.touchpadInset.toPx(), amount),
-                lerp(circle, size.height, amount),
-            )
-            val corner = CornerRadius(lerp(circle / 2, RemoteDimens.touchpadCorner.toPx(), amount))
+            val circle = minOf(size.minDimension, RemoteDimens.dpadMax.toPx())
+            val bodySize = Size(lerp(circle, size.width, amount), lerp(circle, size.height, amount))
+            val corner = lerp(circle / 2, RemoteDimens.touchpadCorner.toPx(), amount)
             val topLeft = Offset((size.width - bodySize.width) / 2, (size.height - bodySize.height) / 2)
-            drawRoundRect(colors.surfaceContainer, topLeft, bodySize, corner)
+            val body = Path().apply { addRoundRect(RoundRect(Rect(topLeft, bodySize), CornerRadius(corner))) }
+            val surface = GlassPicture(this, GlassColors.pad, RoundedCornerShape(corner), bodySize)
+            val picture = GlowPicture(bodySize, this)
+            onDrawBehind {
+                translate(topLeft.x, topLeft.y) { with(surface) { draw() } }
+                if (glow.presence.value > 0f) clipPath(body) { translate(topLeft.x, topLeft.y) { with(picture) { draw(glow) } } }
+            }
         },
         contentAlignment = Alignment.Center,
     ) {
         when (mode) {
             PadMode.ARROWS -> Arrows(onPress, Modifier.graphicsLayer { alpha = 1f - stretch.value })
-            PadMode.SWIPE -> SwipePad(onPress, onHold, Modifier.graphicsLayer { alpha = stretch.value })
+            PadMode.SWIPE -> SwipePad(onPress, onHold, isHintShown, onUsed, voice, Modifier.graphicsLayer { alpha = stretch.value })
         }
     }
 }
 
 @Composable
 private fun Arrows(onPress: (key: PadKey, isRepeat: Boolean) -> Boolean, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
     val ok = stringResource(R.string.key_ok)
-    Box(modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true)) {
+    Box(modifier.sizeIn(maxWidth = RemoteDimens.dpadMax, maxHeight = RemoteDimens.dpadMax).aspectRatio(1f)) {
         Arrow(PadKey.UP, Quarter.TOP, Alignment.TopCenter, onPress)
         Arrow(PadKey.LEFT, Quarter.LEFT, AbsoluteAlignment.CenterLeft, onPress)
         Arrow(PadKey.RIGHT, Quarter.RIGHT, AbsoluteAlignment.CenterRight, onPress)
@@ -171,7 +180,7 @@ private fun Arrows(onPress: (key: PadKey, isRepeat: Boolean) -> Boolean, modifie
                 .clip(CircleShape)
                 .pressable(repeats = false, pressEffect(CircleShape)) { onPress(PadKey.OK, it) }
                 .semantics { contentDescription = ok }
-                .background(colors.outlineVariant),
+                .glass(CircleShape, GlassColors.home),
         )
     }
 }
@@ -250,14 +259,11 @@ private suspend fun AwaitPointerEventScope.awaitFinger(id: PointerId): PointerIn
 
 /**
  * The first movement presses an arrow at once, and resting the finger after it repeats that arrow. A finger that has
- * not moved holds OK down on the TV until it lifts. A tap is left to the click handling. [onDrag] gets the distance
- * since the finger counted as moving.
+ * not moved holds OK down on the TV until it lifts. A tap is left to the click handling.
  */
 private suspend fun PointerInputScope.detectSwipes(
     onPress: (key: PadKey, isRepeat: Boolean) -> Boolean,
     onHold: (key: PadKey, isHeld: Boolean) -> Boolean,
-    onDrag: (Offset) -> Unit,
-    onLift: () -> Unit,
 ) = awaitEachGesture {
     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
     fun PointerInputChange.travelled() = position - down.position
@@ -287,41 +293,34 @@ private suspend fun PointerInputScope.detectSwipes(
     }
 
     val direction = SwipeDirection(RemoteDimens.swipeTurn.toPx())
-    try {
-        start.consume()
-        val slack = start.travelled() * (viewConfiguration.touchSlop / start.travelled().getDistance())
-        onDrag(start.travelled() - slack)
-        var key = direction.move(start.travelled().x, start.travelled().y) ?: return@awaitEachGesture
-        var isHeard = onPress(key, false)
-        var repeats = 0
-        var isDown = start.pressed
-        while (isDown) {
-            // A press the TV did not get ends the repeating, until the finger turns.
-            val wait = if (isHeard) REPEAT_WAITS[minOf(repeats, REPEAT_WAITS.lastIndex)] else Long.MAX_VALUE
-            var turn: PadKey? = null
-            val hasRested = withTimeoutOrNull(wait) {
-                while (isDown && turn == null) {
-                    val change = awaitFinger(down.id)
-                    isDown = change?.pressed == true
-                    if (change == null) break
-                    val moved = change.positionChangeIgnoreConsumed()
-                    change.consume()
-                    onDrag(change.travelled() - slack)
-                    if (isDown) turn = direction.move(moved.x, moved.y)
-                }
-            } == null
-            val turned = turn
-            if (turned != null) {
-                key = turned
-                repeats = 0
-                isHeard = onPress(key, false)
-            } else if (hasRested) {
-                repeats++
-                isHeard = onPress(key, true)
+    start.consume()
+    var key = direction.move(start.travelled().x, start.travelled().y) ?: return@awaitEachGesture
+    var isHeard = onPress(key, false)
+    var repeats = 0
+    var isDown = start.pressed
+    while (isDown) {
+        // A press the TV did not get ends the repeating, until the finger turns.
+        val wait = if (isHeard) REPEAT_WAITS[minOf(repeats, REPEAT_WAITS.lastIndex)] else Long.MAX_VALUE
+        var turn: PadKey? = null
+        val hasRested = withTimeoutOrNull(wait) {
+            while (isDown && turn == null) {
+                val change = awaitFinger(down.id)
+                isDown = change?.pressed == true
+                if (change == null) break
+                val moved = change.positionChangeIgnoreConsumed()
+                change.consume()
+                if (isDown) turn = direction.move(moved.x, moved.y)
             }
+        } == null
+        val turned = turn
+        if (turned != null) {
+            key = turned
+            repeats = 0
+            isHeard = onPress(key, false)
+        } else if (hasRested) {
+            repeats++
+            isHeard = onPress(key, true)
         }
-    } finally {
-        onLift()
     }
 }
 
@@ -329,89 +328,91 @@ private suspend fun PointerInputScope.detectSwipes(
 private fun SwipePad(
     onPress: (key: PadKey, isRepeat: Boolean) -> Boolean,
     onHold: (key: PadKey, isHeld: Boolean) -> Boolean,
+    isHintShown: Boolean,
+    onUsed: () -> Unit,
+    voice: Voice,
     modifier: Modifier,
 ) {
-    val latestOnPress by rememberUpdatedState(onPress)
-    val latestOnHold by rememberUpdatedState(onHold)
+    fun Boolean.used() = also { if (it) onUsed() }
+    val latestOnPress by rememberUpdatedState { key: PadKey, isRepeat: Boolean -> onPress(key, isRepeat).used() }
+    val latestOnHold by rememberUpdatedState { key: PadKey, isHeld: Boolean -> onHold(key, isHeld).used() }
     // Swipes belong to the screen reader when it is on, so it gets the arrows as actions.
     val arrows = (PadKey.entries - PadKey.OK).map { key ->
         CustomAccessibilityAction(stringResource(key.label)) { latestOnPress(key, false) }
     }
     val description = stringResource(R.string.touchpad_description)
     val shape = RoundedCornerShape(RemoteDimens.touchpadCorner)
-    val raised = MaterialTheme.colorScheme.outlineVariant
-    val scope = rememberCoroutineScope()
-    // Only read while drawing, so that following the finger does not recompose anything.
-    val dot = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    var isHintShown by remember { mutableStateOf(true) }
+    val dot = rememberLiquidDot()
+    val ripple = rememberTapRipple()
     Box(
         modifier
             .fillMaxSize()
-            .padding(horizontal = RemoteDimens.touchpadInset)
             .clip(shape)
+            .tapRipple(ripple, dot::follow)
             .pointerInput(Unit) {
-                val margin = (RemoteDimens.touchpadDot / 2 + RemoteDimens.gap).toPx()
                 detectSwipes(
-                    onPress = { key, isRepeat ->
-                        isHintShown = false
-                        latestOnPress(key, isRepeat)
-                    },
-                    onHold = { key, isHeld ->
-                        isHintShown = false
-                        latestOnHold(key, isHeld)
-                    },
-                    onDrag = {
-                        val reachX = size.width / 2 - margin
-                        val reachY = size.height / 2 - margin
-                        val x = it.x.coerceIn(-reachX, reachX)
-                        val y = it.y.coerceIn(-reachY, reachY)
-                        scope.launch { dot.animateTo(Offset(x, y)) }
-                    },
-                    onLift = { scope.launch { dot.animateTo(Offset.Zero) } },
+                    onPress = { key, isRepeat -> latestOnPress(key, isRepeat) },
+                    onHold = { key, isHeld -> latestOnHold(key, isHeld) },
                 )
             }
             .pressable(repeats = false, pressEffect(shape, pressedScale = 1f, lightsPress = false)) {
-                isHintShown = false
+                ripple.start()
                 latestOnPress(PadKey.OK, it)
             }
             .semantics {
                 contentDescription = description
                 customActions = arrows
             }
-            .drawBehind {
-                val radius = RemoteDimens.touchpadDot.toPx() / 2
-                val x = dot.value.x.coerceIn(radius - center.x, center.x - radius)
-                val y = dot.value.y.coerceIn(radius - center.y, center.y - radius)
-                drawCircle(raised, radius, center + Offset(x, y))
-            },
+            .liquidDot(dot),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if (isHintShown) SwipeHint(Modifier.fillMaxHeight(0.5f).padding(top = RemoteDimens.touchpadDot / 2))
+        val message = if (voice.isLit) voice.description else R.string.touchpad_hint.takeIf { isHintShown }
+        Crossfade(message, Modifier.fillMaxHeight(0.5f).padding(top = dot.motion.restDiameter / 2), tween(MORPH_MILLIS), label = "message") {
+            when (it) {
+                null -> Unit
+                R.string.touchpad_hint -> SwipeHint()
+                else -> VoiceLabel(it)
+            }
+        }
     }
 }
 
-/** Fills the space below the dot. The bias keeps the distances of the original when the pad is smaller. */
+/** Fills the space below the dot. */
 @Composable
-private fun SwipeHint(modifier: Modifier) = Box(modifier, contentAlignment = BiasAlignment(0f, HINT_BIAS)) {
-    Column(verticalArrangement = Arrangement.spacedBy(RemoteDimens.tinyGap), horizontalAlignment = Alignment.CenterHorizontally) {
-        HintLine(R.drawable.ic_hint_swipe, R.string.touchpad_hint_swipe)
-        HintLine(R.drawable.ic_hint_tap, R.string.touchpad_hint_tap)
+private fun SwipeHint() = Box(Modifier.fillMaxSize(), contentAlignment = BiasAlignment(0f, HINT_BIAS)) {
+    Text(
+        stringResource(R.string.touchpad_hint),
+        Modifier.padding(horizontal = RemoteDimens.padGap),
+        color = PadColors.hint,
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+/** Above the glow, where the hint is otherwise. */
+@Composable
+private fun VoiceLabel(@StringRes text: Int) = Box(Modifier.fillMaxSize(), contentAlignment = BiasAlignment(0f, VOICE_LABEL_BIAS)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_mic), contentDescription = null, Modifier.size(RemoteDimens.messageIcon), GlowColors.label)
+        Text(stringResource(text), color = GlowColors.label, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
-private fun HintLine(@DrawableRes icon: Int, @StringRes text: Int) = Row(
-    horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    Icon(painterResource(icon), contentDescription = null, Modifier.size(RemoteDimens.touchpadHintIcon), PadColors.hint)
-    Text(stringResource(text), color = PadColors.hint, style = MaterialTheme.typography.bodyLarge)
+private fun PadPreview(mode: PadMode, isHintShown: Boolean = true) = RemoteTheme {
+    Pad(mode, { _, _ -> true }, { _, _ -> true }, Modifier.fillMaxWidth().aspectRatio(PREVIEW_RATIO), isHintShown)
 }
 
-@Preview
-@Composable
-private fun ArrowsPreview() = RemoteTheme { Pad(PadMode.ARROWS, { _, _ -> true }, { _, _ -> true }, Modifier.fillMaxWidth().height(RemoteDimens.padMax)) }
+private const val PREVIEW_RATIO = 0.68f
 
 @Preview
 @Composable
-private fun SwipePadPreview() = RemoteTheme { Pad(PadMode.SWIPE, { _, _ -> true }, { _, _ -> true }, Modifier.fillMaxWidth().height(RemoteDimens.padMax)) }
+private fun ArrowsPreview() = PadPreview(PadMode.ARROWS)
+
+@Preview
+@Composable
+private fun SwipePadPreview() = PadPreview(PadMode.SWIPE)
+
+@Preview
+@Composable
+private fun SwipePadUsedPreview() = PadPreview(PadMode.SWIPE, isHintShown = false)

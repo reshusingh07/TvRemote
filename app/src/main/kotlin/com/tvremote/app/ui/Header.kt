@@ -4,12 +4,10 @@ import android.view.KeyEvent
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +15,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -26,14 +25,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,9 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
@@ -66,7 +60,6 @@ import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.Phase
 import com.tvremote.app.R
 
-private const val OPEN_SHADE = 0.1f
 private const val HALF_TURN = 180f
 private const val SELECTED_SHADE = 0.12f
 
@@ -87,7 +80,7 @@ internal fun statusText(connection: ConnectionState): String = stringResource(
 @Composable
 internal fun Header(tvName: String, connection: ConnectionState, padMode: PadMode?, actions: RemoteActions, tvAddress: String? = null) {
     val colors = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RemoteDimens.tinyGap)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
         Box(Modifier.weight(1f)) {
             var isOpen by rememberSaveable { mutableStateOf(false) }
             TvPill(tvName, tvAddress, connection, actions.onSwitchTv, isOpen, onOpen = { isOpen = true }.takeIf { padMode != null })
@@ -99,22 +92,20 @@ internal fun Header(tvName: String, connection: ConnectionState, padMode: PadMod
             }
         }
         val isAsleep = connection.phase == Phase.CONNECTED && !connection.isListening
-        // As high as the pill. The offset lines up what is visible, not the touch area, with the keys below.
         RemoteKey(
             R.drawable.ic_power,
             R.string.key_power,
             { actions.onKey(KeyEvent.KEYCODE_POWER, it) },
-            Modifier.offset(x = RemoteDimens.tinyGap).size(RemoteDimens.touchTarget),
+            Modifier.size(RemoteDimens.touchTarget),
             CircleShape,
-            color = if (isAsleep) colors.primaryContainer else colors.surfaceContainer,
+            base = if (isAsleep) colors.primaryContainer else GlassColors.key.base,
             tint = if (isAsleep) colors.primary else colors.error,
             iconSize = RemoteDimens.pillIcon,
-            inset = RemoteDimens.tinyGap,
         )
     }
 }
 
-/** Green while the TV listens. Otherwise it also says what is going on. */
+/** Greenish while the TV listens. Otherwise it also says what is going on. */
 @Composable
 private fun TvPill(
     tvName: String,
@@ -126,16 +117,12 @@ private fun TvPill(
 ) {
     val colors = MaterialTheme.colorScheme
     val isListening = connection.isListening
-    val color by animateColorAsState(if (isListening) colors.primary else colors.surfaceContainer, label = "pill")
-    val tint by animateColorAsState(if (isListening) colors.onPrimary else colors.onSurface, label = "pillText")
+    val glass = if (isListening) GlassColors.bar else GlassColors.key
+    val base by animateColorAsState(glass.base, label = "pill")
+    val tint by animateColorAsState(if (isListening) GlassColors.barText else colors.onSurface, label = "pillText")
     val status = statusText(connection)
-    val round = CornerSize(50)
-    val tight = CornerSize(RemoteDimens.pillInnerCorner)
-    val end = if (onOpen == null) round else tight
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(RemoteDimens.pillGap)) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(CircleShape).glass(CircleShape, glass, base)) {
         PillPart(
-            RoundedCornerShape(round, end, end, round),
-            color,
             stringResource(R.string.action_switch_tv),
             onSwitchTv,
             Modifier.weight(1f).semantics {
@@ -143,10 +130,16 @@ private fun TvPill(
                 liveRegion = LiveRegionMode.Polite
             },
         ) {
-            Row(Modifier.padding(start = RemoteDimens.padGap, end = RemoteDimens.gap), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_tv_filled), contentDescription = null, Modifier.size(RemoteDimens.pillIcon), tint)
+            Row(
+                Modifier.padding(start = RemoteDimens.padGap, end = if (onOpen == null) RemoteDimens.padGap else RemoteDimens.none),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_tv), contentDescription = null, Modifier.size(RemoteDimens.pillIcon), tint)
                 Column(Modifier.weight(1f).padding(start = RemoteDimens.smallGap), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(tvName, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
+                        if (isListening) Box(Modifier.size(RemoteDimens.linkDot).background(colors.primary, CircleShape))
+                        Text(tvName, color = tint, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     val detail = if (isListening) tvAddress else status
                     val detailColor = if (isListening) tint else colors.onSurfaceVariant
                     if (detail != null) FittingLabel(detail, MaterialTheme.typography.labelSmall.copy(color = detailColor))
@@ -155,37 +148,20 @@ private fun TvPill(
         }
         if (onOpen != null) {
             val turn by animateFloatAsState(if (isOpen) HALF_TURN else 0f, menuTween(isOpen), label = "turn")
-            val corner by animateDpAsState(
-                if (isOpen) RemoteDimens.touchTarget / 2 else RemoteDimens.pillInnerCorner,
-                menuTween(isOpen),
-                label = "corner",
-            )
-            PillPart(
-                RoundedCornerShape(CornerSize(corner), round, round, CornerSize(corner)),
-                if (isOpen) tint.copy(alpha = OPEN_SHADE).compositeOver(color) else color,
-                clickLabel = null,
-                onOpen,
-                Modifier.width(RemoteDimens.touchTarget),
-            ) {
+            PillPart(clickLabel = null, onOpen, Modifier.width(RemoteDimens.touchTarget)) {
                 Icon(painterResource(R.drawable.ic_expand), stringResource(R.string.action_menu), Modifier.size(RemoteDimens.pillIcon).rotate(turn), tint)
             }
         }
     }
 }
 
-/** Looks lower than the area that reacts to a touch. */
 @Composable
-private fun PillPart(shape: Shape, color: Color, clickLabel: String?, onClick: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
-    val interactions = remember { MutableInteractionSource() }
+private fun PillPart(clickLabel: String?, onClick: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
     Box(
         modifier
             .fillMaxHeight()
             .heightIn(min = RemoteDimens.touchTarget)
-            .clickable(interactions, indication = null, onClickLabel = clickLabel, role = Role.Button, onClick = onClick)
-            .padding(vertical = RemoteDimens.tinyGap)
-            .clip(shape)
-            .background(color)
-            .indication(interactions, ripple()),
+            .clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -220,9 +196,10 @@ internal fun RemoteMenu(
             isOpen,
             onDismiss,
             Modifier.widthIn(min = RemoteDimens.menuWidth),
-            offset = DpOffset(RemoteDimens.none, RemoteDimens.tinyGap),
+            offset = DpOffset(RemoteDimens.none, RemoteDimens.smallGap),
             shape = RoundedCornerShape(RemoteDimens.menuCorner),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = GlassColors.menu,
+            border = BorderStroke(RemoteDimens.edge, GlassColors.menuEdge),
         ) {
             content { action ->
                 {
@@ -259,14 +236,14 @@ internal fun MenuRow(@DrawableRes icon: Int, @StringRes text: Int, onClick: () -
         horizontalArrangement = Arrangement.spacedBy(RemoteDimens.gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = lerp(colors.onSurfaceVariant, colors.primary, chosen))
-        Text(stringResource(text), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(RemoteDimens.menuIcon), lerp(colors.onSurfaceVariant, colors.primary, chosen))
+        Text(stringResource(text), Modifier.weight(1f), style = MaterialTheme.typography.menuRow)
         // Also takes its space when it is not visible, so that the menu keeps its width.
         if (isSelected != null) {
             Icon(
                 painterResource(R.drawable.ic_check),
                 contentDescription = null,
-                Modifier.graphicsLayer {
+                Modifier.size(RemoteDimens.menuIcon).graphicsLayer {
                     alpha = chosen
                     scaleX = chosen
                     scaleY = chosen
@@ -280,7 +257,7 @@ internal fun MenuRow(@DrawableRes icon: Int, @StringRes text: Int, onClick: () -
 @Composable
 private fun HeaderPreview(phase: Phase, padMode: PadMode? = PadMode.SWIPE, poweredOn: Boolean = true, tvAddress: String? = null) = RemoteTheme {
     val status = AtvStatus(ready = phase == Phase.CONNECTED, poweredOn = poweredOn)
-    Box(Modifier.background(MaterialTheme.colorScheme.background).padding(RemoteDimens.padGap)) {
+    Box(Modifier.background(AmbientColors.background).padding(RemoteDimens.padGap)) {
         Header("Living Room", ConnectionState(phase, status), padMode, RemoteActions(), tvAddress)
     }
 }
@@ -307,7 +284,7 @@ private fun HeaderPairAgainPreview() = HeaderPreview(Phase.PAIR_AGAIN, padMode =
 
 @Composable
 private fun TvMenuPreview(isIdle: Boolean, padMode: PadMode) = RemoteTheme {
-    Box(Modifier.size(RemoteDimens.padMax)) { TvMenu(isOpen = true, onDismiss = {}, isIdle, padMode, RemoteActions()) }
+    Box(Modifier.fillMaxSize()) { TvMenu(isOpen = true, onDismiss = {}, isIdle, padMode, RemoteActions()) }
 }
 
 @Preview

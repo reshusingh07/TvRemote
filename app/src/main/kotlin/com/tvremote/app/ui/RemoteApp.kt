@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -97,8 +98,8 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     var forgetting by rememberSaveable { mutableStateOf<String?>(null) }
     val haptics = LocalHapticFeedback.current
 
-    fun felt(isSent: Boolean, isRepeat: Boolean = false): Boolean {
-        haptics.performHapticFeedback(
+    fun felt(isSent: Boolean, isRepeat: Boolean = false, on: HapticFeedback = haptics): Boolean {
+        on.performHapticFeedback(
             when {
                 !isSent -> HapticFeedbackType.Reject
                 isRepeat -> HapticFeedbackType.SegmentFrequentTick
@@ -109,6 +110,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     }
 
     val context = LocalContext.current
+    val padHaptics = remember(context, haptics) { PadHaptics(context, haptics) }
     val activity = LocalActivity.current
     var isMicRefused by rememberSaveable { mutableStateOf(false) }
     // Answers right away when the permission was given before.
@@ -134,6 +136,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
         }
     }
 
+    var isTouchpadHintShown by rememberSaveable { mutableStateOf(true) }
     val textBox = state.connection.status.textBox?.takeIf { state.connection.isListening }
     // Another text box opens the keyboard again.
     var isNavigating by rememberSaveable(textBox?.label) { mutableStateOf(false) }
@@ -142,16 +145,17 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     val padMode = if (saved.isSwipePad) PadMode.SWIPE else PadMode.ARROWS
     val actions = RemoteActions(
         onKey = { code, isRepeat -> felt(viewModel.key(code), isRepeat) },
+        onPadKey = { code, isRepeat -> felt(viewModel.key(code), isRepeat, padHaptics) },
         onHold = { code, isHeld ->
             viewModel.hold(code, isHeld).also {
-                if (isHeld) haptics.performHapticFeedback(if (it) HapticFeedbackType.LongPress else HapticFeedbackType.Reject)
+                if (isHeld) padHaptics.performHapticFeedback(if (it) HapticFeedbackType.LongPress else HapticFeedbackType.Reject)
             }
         },
         onPadMode = {
             felt(isSent = true)
             viewModel.useSwipePad(it == PadMode.SWIPE)
         },
-        onShortcut = { felt(viewModel.open(it.link)) },
+        onTouchpadUsed = { isTouchpadHintShown = false },
         onSwitchTv = { isListOpen = true },
         onKeyboard = { isNavigating = false },
         onVoice = {
@@ -168,7 +172,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     val voiceLevel = viewModel.voiceLevel.collectAsStateWithLifecycle()
     // The voice search can have a text box of its own, but the lit microphone has to stay in sight.
     if (textBox == null || isNavigating || state.voice != Voice.OFF) {
-        RemoteScreen(tvName, state.connection, padMode, isPairing = state.pairingWith != null, actions, tvAddress, state.voice, voiceLevel::value)
+        RemoteScreen(tvName, state.connection, padMode, isPairing = state.pairingWith != null, actions, tvAddress, state.voice, voiceLevel::value, isTouchpadHintShown)
     } else {
         KeyboardScreen(
             tvName,
