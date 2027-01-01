@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import com.tvremote.app.R
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 
 /** [content] gets at least the height of the screen, and scrolls when large text or a small phone needs more. */
@@ -63,12 +65,14 @@ internal fun ScreenSurface(
         contentColor = colors.onBackground,
     ) {
         if (ambient != Ambient.OFF) AmbientLight(isMoving = ambient == Ambient.MOVING)
+        val scroll = rememberScrollState()
         Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             content(
                 Modifier
                     .widthIn(max = RemoteDimens.maxContentWidth)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    // Scrolling takes the touch away from a key once the finger slides, so only where there is something to scroll.
+                    .verticalScroll(scroll, enabled = scroll.maxValue > 0)
                     .padding(horizontal = sidePadding, vertical = RemoteDimens.smallGap),
             )
         }
@@ -99,15 +103,29 @@ internal fun pressEffect(
 /**
  * A press on the TV. Holding sends more presses instead of one long one, so losing the connection halfway
  * cannot leave a key stuck down on the TV. [onPress] returns false when the TV did not get it, which ends the repeating.
+ * With [onHold], holding keeps the key down on the TV instead. It always ends with false, also when the key disappears.
  */
 @Composable
-internal fun Modifier.pressable(repeats: Boolean, effect: PressEffect, onPress: (isRepeat: Boolean) -> Boolean): Modifier {
+internal fun Modifier.pressable(
+    repeats: Boolean,
+    effect: PressEffect,
+    onHold: ((isHeld: Boolean) -> Unit)? = null,
+    onPress: (isRepeat: Boolean) -> Boolean,
+): Modifier {
     val interactions = remember { MutableInteractionSource() }
     val isPressed by interactions.collectIsPressedAsState()
     var isHeld by remember { mutableStateOf(false) }
     val latestOnPress by rememberUpdatedState(onPress)
+    val latestOnHold by rememberUpdatedState(onHold)
+    if (isHeld && onHold != null) {
+        DisposableEffect(Unit) {
+            latestOnHold?.invoke(true)
+            onDispose { latestOnHold?.invoke(false) }
+        }
+    }
     LaunchedEffect(isHeld, isPressed) {
         if (isHeld && isPressed) {
+            if (onHold != null) awaitCancellation()
             do delay(REPEAT_MILLIS) while (latestOnPress(true))
         }
         isHeld = false
@@ -117,7 +135,11 @@ internal fun Modifier.pressable(repeats: Boolean, effect: PressEffect, onPress: 
         indication = null,
         role = Role.Button,
         hapticFeedbackEnabled = false,
-        onLongClick = if (repeats) ({ isHeld = latestOnPress(false) }) else null,
+        onLongClick = when {
+            onHold != null -> ({ isHeld = true })
+            repeats -> ({ isHeld = latestOnPress(false) })
+            else -> null
+        },
         onClick = { latestOnPress(false) },
     ).indication(interactions, effect)
 }
@@ -139,7 +161,7 @@ internal fun RemoteKey(
         modifier
             .heightIn(min = RemoteDimens.touchTarget)
             .clip(shape)
-            .pressable(repeats, pressEffect(shape, light = tint.copy(alpha = LIGHT_ALPHA)), onPress)
+            .pressable(repeats, pressEffect(shape, light = tint.copy(alpha = LIGHT_ALPHA)), onPress = onPress)
             .then(if (glass == null) Modifier else Modifier.glass(shape, glass, base ?: glass.base)),
         contentAlignment = Alignment.Center,
     ) {

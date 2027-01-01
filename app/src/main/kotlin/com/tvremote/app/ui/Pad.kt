@@ -159,14 +159,18 @@ internal fun Pad(
         contentAlignment = Alignment.Center,
     ) {
         when (mode) {
-            PadMode.ARROWS -> Arrows(onPress, Modifier.graphicsLayer { alpha = 1f - stretch.value })
+            PadMode.ARROWS -> Arrows(onPress, onHold, Modifier.graphicsLayer { alpha = 1f - stretch.value })
             PadMode.SWIPE -> SwipePad(onPress, onHold, isHintShown, onUsed, voice, Modifier.graphicsLayer { alpha = stretch.value })
         }
     }
 }
 
 @Composable
-private fun Arrows(onPress: (key: PadKey, isRepeat: Boolean) -> Boolean, modifier: Modifier) {
+private fun Arrows(
+    onPress: (key: PadKey, isRepeat: Boolean) -> Boolean,
+    onHold: (key: PadKey, isHeld: Boolean) -> Boolean,
+    modifier: Modifier,
+) {
     val ok = stringResource(R.string.key_ok)
     Box(modifier.sizeIn(maxWidth = RemoteDimens.dpadMax, maxHeight = RemoteDimens.dpadMax).aspectRatio(1f)) {
         Arrow(PadKey.UP, Quarter.TOP, Alignment.TopCenter, onPress)
@@ -178,7 +182,7 @@ private fun Arrows(onPress: (key: PadKey, isRepeat: Boolean) -> Boolean, modifie
                 .fillMaxSize(OK_FRACTION)
                 .align(Alignment.Center)
                 .clip(CircleShape)
-                .pressable(repeats = false, pressEffect(CircleShape)) { onPress(PadKey.OK, it) }
+                .pressable(repeats = false, pressEffect(CircleShape), onHold = { onHold(PadKey.OK, it) }) { onPress(PadKey.OK, it) }
                 .semantics { contentDescription = ok }
                 .glass(CircleShape, GlassColors.home),
         )

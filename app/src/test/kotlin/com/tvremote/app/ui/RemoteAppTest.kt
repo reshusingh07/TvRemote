@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.tvremote.androidtv.AtvStatus
@@ -77,7 +76,7 @@ class RemoteAppTest {
     private fun assertShows(text: String) = rule.onNodeWithText(text).assertExists()
 
     private fun tapIcon(label: String) {
-        rule.onNodeWithContentDescription(label).performScrollTo().performClick()
+        rule.onNodeWithContentDescription(label).scrollThere().performClick()
         rule.waitForIdle()
     }
 
@@ -117,7 +116,7 @@ class RemoteAppTest {
     @Test
     fun `welcome asks for the permission`() {
         showApp(noTvs, isAllowed = false)
-        rule.onNodeWithText("Find my TV").performScrollTo().performClick()
+        rule.onNodeWithText("Find my TV").scrollThere().performClick()
         rule.waitForIdle()
         assertEquals(1, asked)
     }
@@ -193,7 +192,7 @@ class RemoteAppTest {
     fun `the address can also be typed when only another TV is found`() {
         showApp(noTvs.copy(isChoosingTv = true, nearby = listOf(nearby)))
         rule.onNodeWithText("IP address").assertDoesNotExist()
-        rule.onNodeWithText("My TV isn’t here").performScrollTo().performClick()
+        rule.onNodeWithText("My TV isn’t here").scrollThere().performClick()
         assertShows("IP address")
         assertShows("Bedroom")
     }
