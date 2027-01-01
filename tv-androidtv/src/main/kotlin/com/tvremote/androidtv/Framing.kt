@@ -32,7 +32,12 @@ internal fun <T> InputStream.readMessage(adapter: ProtoAdapter<T>): T {
         if (count < 0) throw EOFException("The TV closed the connection")
         read += count
     }
-    return adapter.decode(body)
+    return try {
+        adapter.decode(body)
+    } catch (e: IllegalStateException) {
+        // What Wire throws when a required field is missing or has an unknown value.
+        throw IOException("The TV sent an incomplete message", e)
+    }
 }
 
 private fun InputStream.readLength(): Int {

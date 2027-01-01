@@ -30,10 +30,14 @@ class AtvPairing(
     @Volatile
     private var tls: SSLSocket? = null
 
-    suspend fun start(clientName: String): Unit = withContext(Dispatchers.IO) {
+    /** Returns the TV's key when it is one of [knownKeys]. The TV then shows no code. */
+    suspend fun start(clientName: String, knownKeys: Set<String> = emptySet()): String? = withContext(Dispatchers.IO) {
         val socket = plain.startTls(address, port, identity, expectedKey = null).also { tls = it }
         socket.soTimeout = REPLY_TIMEOUT_MS
         socket.startHandshake()
+        socket.tvCertificate().keyFingerprint().let { if (it in knownKeys) return@withContext it }
+        // The code is a checksum over both RSA keys, so without one the TV should not even show it.
+        if (socket.tvCertificate().publicKey !is RSAPublicKey) throw IOException("The TV's key is not an RSA key")
 
         val hexCode = Options.Encoding(Options.Encoding.EncodingType.ENCODING_TYPE_HEXADECIMAL, PAIRING_CODE_LENGTH)
         socket.exchange(message(pairing_request = PairingRequest(SERVICE_NAME, clientName)))
@@ -41,6 +45,7 @@ class AtvPairing(
             message(options = Options(input_encodings = listOf(hexCode), preferred_role = Options.RoleType.ROLE_TYPE_INPUT)),
         )
         socket.exchange(message(configuration = Configuration(hexCode, Options.RoleType.ROLE_TYPE_INPUT)))
+        null
     }
 
     /**
@@ -49,7 +54,7 @@ class AtvPairing(
      */
     suspend fun finish(code: String): String = withContext(Dispatchers.IO) {
         val socket = tls ?: throw IOException("Pairing was not started")
-        val tvCertificate = socket.session.peerCertificates.first() as X509Certificate
+        val tvCertificate = socket.tvCertificate()
         val secret = pairingSecret(
             identity.certificate.publicKey as RSAPublicKey,
             tvCertificate.publicKey as RSAPublicKey,
@@ -63,14 +68,17 @@ class AtvPairing(
         (tls ?: plain).close()
     }
 
-    private fun SSLSocket.exchange(request: OuterMessage): OuterMessage {
+    private fun SSLSocket.tvCertificate() = session.peerCertificates.first() as X509Certificate
+
+    private fun SSLSocket.exchange(request: OuterMessage) {
         outputStream.writeMessage(OuterMessage.ADAPTER, request)
-        val reply = inputStream.readMessage(OuterMessage.ADAPTER)
-        return when (reply.status) {
-            OuterMessage.Status.STATUS_OK -> reply
-            OuterMessage.Status.STATUS_BAD_SECRET -> throw AtvException.WrongCode()
-            else -> throw AtvException.PairingRejected(reply.status.value)
-        }
+        inputStream.readMessage(OuterMessage.ADAPTER).requireOk()
+    }
+
+    private fun OuterMessage.requireOk() = when (status) {
+        OuterMessage.Status.STATUS_OK -> Unit
+        OuterMessage.Status.STATUS_BAD_SECRET -> throw AtvException.WrongCode()
+        else -> throw AtvException.PairingRejected(status.value)
     }
 
     private fun message(

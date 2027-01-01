@@ -237,6 +237,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     saved.tvs.find { it.key == renaming }?.let { tv ->
         RenameDialog(
             tv,
+            saved.tvs,
             onRename = {
                 viewModel.rename(tv, it)
                 renaming = null
@@ -247,6 +248,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     saved.tvs.find { it.key == state.needsName }?.let { tv ->
         RenameDialog(
             tv,
+            saved.tvs,
             onRename = {
                 viewModel.rename(tv, it)
                 viewModel.stopNaming()

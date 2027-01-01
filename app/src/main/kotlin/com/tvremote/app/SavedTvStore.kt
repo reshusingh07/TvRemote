@@ -38,19 +38,27 @@ internal data class Saved(
 /** The search does not tell a TV's key, so this takes both: another TV may have the same name or an old address. */
 internal fun List<SavedTv>.paired(tv: DiscoveredTv): SavedTv? = find { it.name == tv.name && it.host == tv.host }
 
-internal fun List<SavedTv>.hasTwin(tv: SavedTv): Boolean = any { it.key != tv.key && it.title == tv.title }
+internal fun List<SavedTv>.hasTwin(tv: SavedTv): Boolean = any { it.key != tv.key && it.title.equals(tv.title, ignoreCase = true) }
+
+/** Keeps the label, unless another TV is already called that. */
+private fun List<SavedTv>.withUniqueTitle(tv: SavedTv): SavedTv =
+    (sequenceOf(tv) + generateSequence(2) { it + 1 }.map { tv.copy(label = "${tv.title} ($it)") }).first { !hasTwin(it) }
+
+private fun SavedTvRecord.toTv() = SavedTv(key, name, host, label)
 
 internal class SavedTvStore(private val file: DataStore<SavedTvList>) {
     val saved: Flow<Saved> = file.data.map { list ->
-        Saved(list.tvs.map { SavedTv(it.key, it.name, it.host, it.label) }, list.swipe_pad, list.last_used)
+        Saved(list.tvs.map { it.toTv() }, list.swipe_pad, list.last_used)
     }
 
-    /** Adds or updates the TV. Keeps its place and the label the user gave it. */
-    suspend fun save(tv: SavedTv) {
+    /** Adds or updates the TV. Keeps its place and the label the user gave it. [replacedKey] is forgotten. */
+    suspend fun save(tv: SavedTv, replacedKey: String? = null) {
         file.updateData { list ->
-            val new = SavedTvRecord(tv.key, tv.name, tv.host, tv.label)
-            val isKnown = list.tvs.any { it.key == tv.key }
-            list.copy(tvs = if (isKnown) list.tvs.map { if (it.key == tv.key) new.copy(label = it.label) else it } else list.tvs + new)
+            val kept = list.tvs.filter { it.key == tv.key || it.key != replacedKey }
+            val known = kept.find { it.key == tv.key }
+            val named = kept.map { it.toTv() }.withUniqueTitle(tv.copy(label = known?.label ?: tv.label))
+            val new = SavedTvRecord(named.key, named.name, named.host, named.label)
+            list.copy(tvs = if (known != null) kept.map { if (it.key == tv.key) new else it } else kept + new)
         }
     }
 
@@ -58,8 +66,12 @@ internal class SavedTvStore(private val file: DataStore<SavedTvList>) {
         file.updateData { it.copy(last_used = key) }
     }
 
+    /** Changes nothing when another TV already has that name. */
     suspend fun rename(key: String, label: String) {
-        file.updateData { list -> list.copy(tvs = list.tvs.map { if (it.key == key) it.copy(label = label) else it }) }
+        file.updateData { list ->
+            val tvs = list.tvs.map { it.toTv() }
+            list.copy(tvs = list.tvs.map { if (it.key == key && !tvs.hasTwin(it.toTv().copy(label = label))) it.copy(label = label) else it })
+        }
     }
 
     suspend fun forget(key: String) {

@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.painterResource
@@ -227,7 +228,8 @@ internal fun ChooseTvScreen(
         if (!isEmpty) PairOnceLine()
         if (wantsHelp || isEmpty) {
             if (!isEmpty) Text(stringResource(R.string.choose_help), color = muted, style = body)
-            AddressForm(isEnabled = pairingWith == null, onConnectAddress)
+            // From then on it stays, also when a TV is found.
+            AddressForm(isEnabled = pairingWith == null, onUsed = { wantsHelp = true }, onConnectAddress)
         } else {
             TextButton(
                 { wantsHelp = true },
@@ -239,12 +241,12 @@ internal fun ChooseTvScreen(
 }
 
 @Composable
-private fun AddressForm(isEnabled: Boolean, onConnect: (String) -> Unit) {
+private fun AddressForm(isEnabled: Boolean, onUsed: () -> Unit, onConnect: (String) -> Unit) {
     var address by rememberSaveable { mutableStateOf("") }
     OutlinedTextField(
         address,
         { address = it },
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onUsed() },
         label = { Text(stringResource(R.string.choose_address_label)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

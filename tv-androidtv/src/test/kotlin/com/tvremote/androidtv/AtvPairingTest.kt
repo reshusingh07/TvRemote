@@ -5,6 +5,7 @@ import com.tvremote.androidtv.proto.Options
 import com.tvremote.androidtv.proto.OuterMessage
 import com.tvremote.androidtv.proto.PairingRequestAck
 import com.tvremote.androidtv.proto.SecretAck
+import java.io.IOException
 import java.math.BigInteger
 import java.security.interfaces.RSAPublicKey
 import kotlin.test.Test
@@ -12,7 +13,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 class AtvPairingTest {
     private fun key(hexModulus: String) = object : RSAPublicKey {
@@ -22,10 +26,6 @@ class AtvPairingTest {
         override fun getFormat() = "X.509"
         override fun getEncoded() = ByteArray(0)
     }
-
-    /** The code a TV holding both keys would display. */
-    private fun codeFor(phone: RSAPublicKey, tv: RSAPublicKey): String =
-        (0..255).map { "%02XA1B2".format(it) }.single { pairingSecret(phone, tv, it) != null }
 
     @Test
     fun `secret matches a value computed independently with Python`() {
@@ -68,6 +68,47 @@ class AtvPairingTest {
                 assertEquals(TestIdentity.tv.certificate.keyFingerprint(), pairing.finish(codeFor(phoneKey, tvKey)))
             }
         }
+    }
+
+    @Test
+    fun `a TV with a known key is recognized before it shows a code`() = runBlocking {
+        val asked = CompletableDeferred<Boolean>()
+        FakeTv { asked.complete(runCatching { read(OuterMessage.ADAPTER) }.isSuccess) }.use { tv ->
+            AtvPairing(AtvAddress("127.0.0.1"), TestIdentity.phone.client, tv.port).use { pairing ->
+                assertEquals(TestIdentity.tv.fingerprint, pairing.start("Test phone", setOf("other", TestIdentity.tv.fingerprint)))
+            }
+            assertEquals(false, withTimeout(5.seconds) { asked.await() })
+        }
+    }
+
+    private fun assertCannotStart(tv: FakeTv) = runBlocking<Unit> {
+        tv.use {
+            AtvPairing(AtvAddress("127.0.0.1"), TestIdentity.phone.client, it.port).use { pairing ->
+                assertFailsWith<IOException> { pairing.start("Test phone") }
+            }
+        }
+    }
+
+    @Test
+    fun `a reply without a status is a failure the app can report`() = assertCannotStart(
+        FakeTv {
+            read(OuterMessage.ADAPTER)
+            // Without any fields, so without the required status too.
+            write(ConfigurationAck.ADAPTER, ConfigurationAck())
+            read(OuterMessage.ADAPTER)
+        },
+    )
+
+    @Test
+    fun `a TV key that is not RSA is refused before the TV shows a code`() {
+        var wasAsked = false
+        assertCannotStart(
+            FakeTv(TestIdentity.tvWithoutRsa) {
+                read(OuterMessage.ADAPTER)
+                wasAsked = true
+            },
+        )
+        assertEquals(false, wasAsked)
     }
 
     @Test

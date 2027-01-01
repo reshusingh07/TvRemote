@@ -89,12 +89,13 @@
     <string name="action_rename_tv">Rename %1$s</string>
     <string name="rename_label">Name</string>
     <string name="choose_asking">Asking it to show a code…</string>
-    <string name="choose_failed">Pairing didn’t work. Check that the TV is on, then try again.</string>
+    <string name="choose_failed">Pairing failed. Try again. If it keeps failing, check that the TV is on.</string>
     <string name="action_save">Save</string>
     <string name="action_forget">Forget</string>
     <string name="rename_hint">Leave it empty to use the TV’s own name, %1$s.</string>
     <string name="name_taken_title">Name this TV</string>
     <string name="name_taken_hint">You have another TV called %1$s. A name like “Left TV” helps to tell them apart.</string>
+    <string name="name_duplicate">Another TV already has this name.</string>
     <string name="forget_title">Forget %1$s?</string>
     <string name="forget_body">To use it again, you’ll need to pair with a new code.</string>
 </resources>

@@ -9,7 +9,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -19,6 +22,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.tvremote.androidtv.AtvStatus
@@ -37,6 +41,7 @@ import kotlinx.coroutines.awaitCancellation
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
@@ -214,6 +219,19 @@ class RemoteAppTest {
         rule.waitForIdle()
         assertShows("IP address")
         assertShows("No TV found yet")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h400dp-port-xhdpi")
+    fun `the address being typed stays when a TV is found meanwhile`() {
+        showApp(noTvs.copy(isChoosingTv = true))
+        rule.mainClock.advanceTimeBy(9_000)
+        rule.onNode(hasSetTextAction()).scrollThere().performTextInput("192.168.1")
+        state = state.copy(nearby = listOf(nearby))
+        rule.waitForIdle()
+        assertShows("Bedroom")
+        rule.onNode(hasSetTextAction()).assertIsFocused().assertIsDisplayed()
+        assertShows("192.168.1")
     }
 
     @Test

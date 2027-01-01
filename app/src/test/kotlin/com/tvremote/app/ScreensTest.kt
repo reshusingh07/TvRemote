@@ -1,6 +1,8 @@
 package com.tvremote.app
 
+import com.tvremote.androidtv.ConnectionState
 import com.tvremote.androidtv.DiscoveredTv
+import com.tvremote.androidtv.Phase
 import com.tvremote.androidtv.SavedTv
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,5 +53,23 @@ class ScreensTest {
         // Lists from before the last used TV was saved have it first.
         assertEquals(tv, RemoteState(saved = Saved(listOf(tv, other))).current)
         assertEquals(null, RemoteState(saved = Saved(), currentKey = "forgotten").current)
+    }
+
+    @Test
+    fun `pairing again never guesses between two TVs with the same name`() {
+        val moved = pairing.copy(host = "10.0.0.8")
+        val twin = pairing.copy(host = "10.0.0.9")
+        assertEquals(moved, RemoteState(nearby = listOf(moved)).locationToPairAgain(tv))
+        assertEquals(pairing, RemoteState(nearby = listOf(moved, pairing)).locationToPairAgain(tv))
+        assertEquals(pairing, RemoteState(nearby = listOf(moved, twin)).locationToPairAgain(tv))
+    }
+
+    @Test
+    fun `only a TV that was reset replaces the saved one`() {
+        val changed = RemoteState(saved = Saved(listOf(tv)), nearby = listOf(pairing), connection = ConnectionState(Phase.IDENTITY_CHANGED))
+        assertEquals(tv, changed.replacedBy(pairing))
+        assertEquals(null, changed.replacedBy(pairing.copy(name = "Bedroom")))
+        assertEquals(null, changed.copy(nearby = listOf(pairing, pairing.copy(host = "10.0.0.9"))).replacedBy(pairing))
+        assertEquals(null, changed.copy(connection = ConnectionState(Phase.PAIR_AGAIN)).replacedBy(pairing))
     }
 }
