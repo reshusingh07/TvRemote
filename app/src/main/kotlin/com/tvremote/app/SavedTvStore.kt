@@ -10,8 +10,10 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStore
 import com.tvremote.app.proto.SavedTvList
 import com.tvremote.app.proto.SavedTvRecord
+import com.tvremote.app.proto.TvKind
 import com.tvremote.core.DiscoveredTv
 import com.tvremote.core.SavedTv
+import com.tvremote.core.TvType
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -36,19 +38,22 @@ internal data class Saved(
 )
 
 /** The search does not tell a TV's key, so this takes both: another TV may have the same name or an old address. */
-internal fun List<SavedTv>.paired(tv: DiscoveredTv): SavedTv? = find { it.name == tv.name && it.host == tv.host }
+internal fun List<SavedTv>.paired(tv: DiscoveredTv): SavedTv? = find { it.isNamedLike(tv) && it.host == tv.host }
+
+/** An Apple TV and an Android TV in the same room are often called the same. */
+internal fun SavedTv.isNamedLike(tv: DiscoveredTv): Boolean = type == tv.type && name == tv.name
 
 internal fun List<SavedTv>.hasTwin(tv: SavedTv): Boolean = any { it.key != tv.key && it.title == tv.title }
 
 internal class SavedTvStore(private val file: DataStore<SavedTvList>) {
     val saved: Flow<Saved> = file.data.map { list ->
-        Saved(list.tvs.map { SavedTv(it.key, it.name, it.host, it.label) }, list.swipe_pad, list.last_used)
+        Saved(list.tvs.map { it.toTv() }, list.swipe_pad, list.last_used)
     }
 
     /** Adds or updates the TV. Keeps its place and the label the user gave it. */
     suspend fun save(tv: SavedTv) {
         file.updateData { list ->
-            val new = SavedTvRecord(tv.key, tv.name, tv.host, tv.label)
+            val new = SavedTvRecord(tv.key, tv.name, tv.host, tv.label, tv.type.toKind(), tv.port)
             val isKnown = list.tvs.any { it.key == tv.key }
             list.copy(tvs = if (isKnown) list.tvs.map { if (it.key == tv.key) new.copy(label = it.label) else it } else list.tvs + new)
         }
@@ -69,6 +74,13 @@ internal class SavedTvStore(private val file: DataStore<SavedTvList>) {
     suspend fun useSwipePad(isSwipePad: Boolean) {
         file.updateData { it.copy(swipe_pad = isSwipePad) }
     }
+}
+
+private fun SavedTvRecord.toTv() = SavedTv(key, name, host, label, if (kind == TvKind.APPLE_TV) TvType.APPLE_TV else TvType.ANDROID_TV, port)
+
+private fun TvType.toKind() = when (this) {
+    TvType.ANDROID_TV -> TvKind.ANDROID_TV
+    TvType.APPLE_TV -> TvKind.APPLE_TV
 }
 
 internal object SavedTvListSerializer : Serializer<SavedTvList> {

@@ -10,9 +10,10 @@ import java.net.Socket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+const val APPLE_PAIRING_CODE_LENGTH = 4
+
 internal const val CONNECT_TIMEOUT_MS = 4_000
 private const val REPLY_TIMEOUT_MS = 10_000
-private const val CODE_LENGTH = 4
 private val WITH_CODE = "_pwTy" to 1
 
 /** Unlike an Android TV, an Apple TV shows a new code after a wrong one. */
@@ -39,7 +40,7 @@ class AppleTvPairing(
 
     override suspend fun finish(code: String): String = withContext(Dispatchers.IO) {
         val (channel, salt, tvKey) = offer?.let { Triple(it.channel, it.salt, it.tvKey) } ?: throw IOException("Pairing was not started")
-        if (code.length != CODE_LENGTH || code.any { it !in '0'..'9' }) throw AtvException.WrongCode()
+        if (code.length != APPLE_PAIRING_CODE_LENGTH || code.any { it !in '0'..'9' }) throw AtvException.WrongCode()
         val srp = SrpClient(code, salt, tvKey)
         val proof = channel.exchange(
             Frame.PAIR_NEXT,

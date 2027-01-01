@@ -34,6 +34,7 @@ wire {
 dependencies {
     implementation(project(":tv-core"))
     implementation(project(":tv-androidtv"))
+    implementation(project(":tv-appletv"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -50,6 +51,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(testFixtures(project(":tv-androidtv")))
+    testImplementation(testFixtures(project(":tv-appletv")))
     testImplementation(libs.kotlin.test.junit)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)

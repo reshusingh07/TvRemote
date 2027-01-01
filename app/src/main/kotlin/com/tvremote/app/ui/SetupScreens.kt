@@ -49,6 +49,7 @@ import com.tvremote.app.R
 import com.tvremote.app.paired
 import com.tvremote.core.DiscoveredTv
 import com.tvremote.core.SavedTv
+import com.tvremote.core.TvType
 
 private const val LINK_DOTS = 3
 private const val SETUP_BUTTON_WIDTH = 0.8f
@@ -165,7 +166,7 @@ internal fun ChooseTvScreen(
     tvs: List<DiscoveredTv>,
     saved: List<SavedTv>,
     pairingWith: DiscoveredTv?,
-    hasFailed: Boolean,
+    failedPairing: TvType?,
     hasSearchedLong: Boolean,
     onChoose: (DiscoveredTv) -> Unit,
     onConnectAddress: (String) -> Unit,
@@ -179,7 +180,8 @@ internal fun ChooseTvScreen(
         if (onCancel != null) BackKey(onCancel) else Spacer(Modifier.height(RemoteDimens.largeGap))
         Text(stringResource(if (isEmpty) R.string.choose_none_title else R.string.choose_title), style = MaterialTheme.typography.headlineSmall)
         Text(stringResource(if (isEmpty) R.string.choose_help else R.string.choose_body), color = muted, style = body)
-        if (hasFailed) Text(stringResource(R.string.choose_failed), color = MaterialTheme.colorScheme.error, style = body)
+        if (failedPairing != null) Text(stringResource(R.string.choose_failed), color = MaterialTheme.colorScheme.error, style = body)
+        if (failedPairing == TvType.APPLE_TV) Text(stringResource(R.string.code_help_apple), color = muted, style = body)
         if (tvs.isEmpty()) SearchRings(isSearching = true, Modifier.padding(vertical = RemoteDimens.gap))
         tvs.forEach { tv ->
             val paired = saved.paired(tv)
@@ -188,7 +190,7 @@ internal fun ChooseTvScreen(
                 paired != null -> stringResource(R.string.choose_paired)
                 else -> tapHint(tv.host, hasTwin = tvs.count { it.name == tv.name } > 1)
             }
-            TvRow(paired?.title ?: tv.name, detail, onClick = { onChoose(tv) })
+            TvRow(paired?.title ?: tv.name, tv.type.label(detail), onClick = { onChoose(tv) })
         }
         if (!isEmpty) PairOnceLine()
         if (wantsHelp || isEmpty) {
@@ -255,6 +257,10 @@ internal fun TvRow(
     }
 }
 
+/** An Android TV is what this app expects, so only the other kind is named. */
+@Composable
+internal fun TvType.label(detail: String) = if (this == TvType.APPLE_TV) stringResource(R.string.apple_tv_detail, detail) else detail
+
 /** The address only helps to tell two TVs with the same name apart. */
 @Composable
 internal fun tapHint(host: String, hasTwin: Boolean) = if (hasTwin) host else stringResource(R.string.choose_tap)
@@ -263,8 +269,8 @@ private val previewSaved = SavedTv("b", "Bedroom", "192.168.1.21", label = "Kids
 private val previewTvs = listOf(DiscoveredTv("Living Room", "192.168.1.20", null), DiscoveredTv("Bedroom", "192.168.1.21", null))
 
 @Composable
-private fun ChooseTvPreview(tvs: List<DiscoveredTv>, pairingWith: DiscoveredTv? = null, hasFailed: Boolean = false) = RemoteTheme {
-    ChooseTvScreen(tvs, listOf(previewSaved), pairingWith, hasFailed, hasSearchedLong = true, onChoose = {}, onConnectAddress = {}, onCancel = {})
+private fun ChooseTvPreview(tvs: List<DiscoveredTv>, pairingWith: DiscoveredTv? = null, failedPairing: TvType? = null) = RemoteTheme {
+    ChooseTvScreen(tvs, listOf(previewSaved), pairingWith, failedPairing, hasSearchedLong = true, onChoose = {}, onConnectAddress = {}, onCancel = {})
 }
 
 @Preview
@@ -285,4 +291,9 @@ private fun ChooseTvNonePreview() = ChooseTvPreview(emptyList())
 
 @Preview
 @Composable
-private fun ChooseTvFailedPreview() = ChooseTvPreview(previewTvs, hasFailed = true)
+private fun ChooseTvFailedPreview() = ChooseTvPreview(previewTvs, failedPairing = TvType.ANDROID_TV)
+
+@Preview
+@Composable
+private fun ChooseAppleTvFailedPreview() =
+    ChooseTvPreview(previewTvs + DiscoveredTv("Living Room", "192.168.1.30", null, TvType.APPLE_TV), failedPairing = TvType.APPLE_TV)

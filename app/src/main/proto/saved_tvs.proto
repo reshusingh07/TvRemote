@@ -18,4 +18,13 @@ message SavedTvRecord {
   string name = 2;
   string host = 3;
   string label = 4;
+  // Missing in older files, which only have Android TVs.
+  TvKind kind = 5;
+  // Only for an Apple TV, whose port can change.
+  int32 port = 6;
+}
+
+enum TvKind {
+  ANDROID_TV = 0;
+  APPLE_TV = 1;
 }

@@ -145,7 +145,11 @@ class TvConnection(
     }
 
     private suspend fun serve(location: DiscoveredTv): Pair<Boolean, IOException> = coroutineScope {
-        val current = open(location)
+        val current = try {
+            open(location)
+        } catch (e: IOException) {
+            return@coroutineScope false to e
+        }
         session = current
         var wasConnected = false
         val watcher = launch {

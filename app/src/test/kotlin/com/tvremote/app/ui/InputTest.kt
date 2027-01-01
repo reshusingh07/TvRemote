@@ -4,6 +4,7 @@ import com.tvremote.app.ui.PadKey.DOWN
 import com.tvremote.app.ui.PadKey.LEFT
 import com.tvremote.app.ui.PadKey.RIGHT
 import com.tvremote.app.ui.PadKey.UP
+import com.tvremote.core.TvType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -36,5 +37,6 @@ class InputTest {
         assertEquals("89C853", cleanCode("89c853"))
         assertEquals("89C853", cleanCode(" 89-C8 53xyz1"))
         assertEquals("", cleanCode("ghi"))
+        assertEquals("0427", cleanCode("a0 4b2-79", TvType.APPLE_TV))
     }
 }

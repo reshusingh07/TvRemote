@@ -39,10 +39,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import com.tvremote.app.R
 import com.tvremote.app.hasTwin
+import com.tvremote.app.isNamedLike
 import com.tvremote.core.ConnectionState
 import com.tvremote.core.DiscoveredTv
 import com.tvremote.core.Phase
 import com.tvremote.core.SavedTv
+import com.tvremote.core.TvType
 
 @Composable
 private fun SheetColumn(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -77,7 +79,7 @@ internal fun TvsSheet(
                 val status = if (tv.key == currentKey) statusText(connection) else null
                 TvRow(
                     tv.title,
-                    status ?: listHint(tv.host.takeIf { tvs.hasTwin(tv) }, isNearby = tvs.canSee(tv, nearby)),
+                    tv.type.label(status ?: listHint(tv.host.takeIf { tvs.hasTwin(tv) }, isNearby = tvs.canSee(tv, nearby))),
                     onClick = { onChoose(tv) },
                     isConnected = status != null && connection.isListening,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -97,8 +99,8 @@ internal fun TvsSheet(
 
 /** Of TVs with the same name, only the address says which one it is. */
 private fun List<SavedTv>.canSee(tv: SavedTv, nearby: List<DiscoveredTv>): Boolean {
-    val isOnlyOne = count { it.name == tv.name } == 1
-    return nearby.any { it.name == tv.name && (isOnlyOne || it.host == tv.host) }
+    val isOnlyOne = count { it.type == tv.type && it.name == tv.name } == 1
+    return nearby.any { tv.isNamedLike(it) && (isOnlyOne || it.host == tv.host) }
 }
 
 /** Does not say that a TV is off, because the search can also miss one. */
@@ -199,7 +201,7 @@ private fun SheetPreview(content: @Composable () -> Unit) = RemoteTheme {
 @Preview
 @Composable
 private fun TvsSheetPreview() = SheetPreview {
-    val tvs = listOf(previewTv, SavedTv("b", "Bedroom", "192.168.1.21"))
+    val tvs = listOf(previewTv, SavedTv("b", "Bedroom", "192.168.1.21"), SavedTv("c", "Kitchen", "192.168.1.30", type = TvType.APPLE_TV))
     TvsSheet(tvs, listOf(DiscoveredTv("Bedroom", "192.168.1.21", null)), previewTv.key, ConnectionState(Phase.CONNECTED), {}, {}, {}, {}, {})
 }
 

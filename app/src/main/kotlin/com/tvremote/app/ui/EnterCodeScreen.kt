@@ -1,5 +1,6 @@
 package com.tvremote.app.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
@@ -33,6 +34,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +67,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import com.tvremote.androidtv.PAIRING_CODE_LENGTH
 import com.tvremote.app.R
+import com.tvremote.appletv.APPLE_PAIRING_CODE_LENGTH
+import com.tvremote.core.TvType
 import kotlinx.coroutines.flow.filter
 
 private const val FOCUS_MILLIS = 180
@@ -81,8 +85,15 @@ private val shakes = keyframes {
 
 internal enum class CodeStatus { TYPING, CHECKING, WRONG }
 
-/** The TV shows 0-9 and A-F, so anything else is a slip. */
-internal fun cleanCode(typed: String) = typed.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(PAIRING_CODE_LENGTH)
+private val TvType.codeLength: Int
+    get() = when (this) {
+        TvType.ANDROID_TV -> PAIRING_CODE_LENGTH
+        TvType.APPLE_TV -> APPLE_PAIRING_CODE_LENGTH
+    }
+
+/** An Android TV shows 0-9 and A-F, an Apple TV only digits, so anything else is a slip. */
+internal fun cleanCode(typed: String, type: TvType = TvType.ANDROID_TV) =
+    typed.uppercase().filter { it in '0'..'9' || type == TvType.ANDROID_TV && it in 'A'..'F' }.take(type.codeLength)
 
 /** Sends by itself once the code is complete. */
 @Composable
@@ -92,6 +103,7 @@ internal fun EnterCodeScreen(
     onCode: (String) -> Unit,
     onCancel: () -> Unit,
     code: TextFieldState = rememberTextFieldState(),
+    type: TvType = TvType.ANDROID_TV,
 ) {
     val haptics = LocalHapticFeedback.current
     val focus = remember { FocusRequester() }
@@ -101,7 +113,7 @@ internal fun EnterCodeScreen(
     var wrongCodesBefore by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(code) {
-        snapshotFlow { code.text.toString() }.filter { it.length == PAIRING_CODE_LENGTH }.collect {
+        snapshotFlow { code.text.toString() }.filter { it.length == type.codeLength }.collect {
             wrongCodesBefore = latestWrongCodes
             sent = it
             onCode(it)
@@ -109,6 +121,11 @@ internal fun EnterCodeScreen(
     }
     LaunchedEffect(wrongCodes) {
         if (wrongCodes > 0) {
+            if (type == TvType.APPLE_TV) {
+                // It shows a new code now, so there is nothing to correct.
+                sent = ""
+                code.clearText()
+            }
             haptics.performHapticFeedback(HapticFeedbackType.Reject)
             shake.animateTo(0f, shakes)
         }
@@ -120,6 +137,7 @@ internal fun EnterCodeScreen(
     }
     EnterCodeContent(
         tvName,
+        type,
         code,
         status,
         onCancel,
@@ -128,38 +146,47 @@ internal fun EnterCodeScreen(
 }
 
 @Composable
-private fun EnterCodeContent(tvName: String, code: TextFieldState, status: CodeStatus, onCancel: () -> Unit, modifier: Modifier) {
+private fun EnterCodeContent(
+    tvName: String,
+    type: TvType,
+    code: TextFieldState,
+    status: CodeStatus,
+    onCancel: () -> Unit,
+    modifier: Modifier,
+) {
+    val isApple = type == TvType.APPLE_TV
     val colors = MaterialTheme.colorScheme
     ScreenColumn {
         BackKey(onCancel)
         Text(stringResource(R.string.code_title), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.code_body, tvName), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        CodeField(code, status, modifier.padding(top = RemoteDimens.gap))
-        CodeMessage(status)
+        Text(stringResource(if (isApple) R.string.code_body_apple else R.string.code_body, tvName), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        CodeField(code, type, status, modifier.padding(top = RemoteDimens.gap))
+        CodeMessage(status, if (isApple) R.string.code_wrong_apple else R.string.code_wrong)
+        if (isApple) Text(stringResource(R.string.code_help_apple), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
-private fun CodeField(code: TextFieldState, status: CodeStatus, modifier: Modifier) {
+private fun CodeField(code: TextFieldState, type: TvType, status: CodeStatus, modifier: Modifier) {
     val label = stringResource(R.string.code_label)
     BasicTextField(
         state = code,
         modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
         inputTransformation = {
-            val clean = cleanCode(asCharSequence().toString())
+            val clean = cleanCode(asCharSequence().toString(), type)
             if (clean != asCharSequence().toString()) replace(0, length, clean)
         },
         lineLimits = TextFieldLineLimits.SingleLine,
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Characters,
             autoCorrectEnabled = false,
-            keyboardType = KeyboardType.Ascii,
+            keyboardType = if (type == TvType.APPLE_TV) KeyboardType.Number else KeyboardType.Ascii,
         ),
         decorator = { field ->
             Box {
                 Box(Modifier.matchParentSize().alpha(0f)) { field() }
                 Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
-                    repeat(PAIRING_CODE_LENGTH) {
+                    repeat(type.codeLength) {
                         CodeCell(code.text.getOrNull(it), isNext = it == code.text.length, status, Modifier.weight(1f))
                     }
                 }
@@ -218,7 +245,7 @@ private fun Caret() {
 
 /** One line that says what matters now, so nothing moves when it changes. */
 @Composable
-private fun CodeMessage(status: CodeStatus) {
+private fun CodeMessage(status: CodeStatus, @StringRes wrongCode: Int) {
     val colors = MaterialTheme.colorScheme
     AnimatedContent(
         status,
@@ -237,7 +264,7 @@ private fun CodeMessage(status: CodeStatus) {
                 Text(stringResource(R.string.code_checking), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             CodeStatus.WRONG -> Text(
-                stringResource(R.string.code_wrong),
+                stringResource(wrongCode),
                 Modifier.heightIn(min = RemoteDimens.messageHeight).wrapContentHeight(),
                 color = colors.error,
                 style = MaterialTheme.typography.bodyMedium,
@@ -247,7 +274,8 @@ private fun CodeMessage(status: CodeStatus) {
 }
 
 @Composable
-private fun EnterCodePreview(code: String, status: CodeStatus) = RemoteTheme { EnterCodeContent("Living Room", TextFieldState(code), status, onCancel = {}, Modifier) }
+private fun EnterCodePreview(code: String, status: CodeStatus, type: TvType = TvType.ANDROID_TV) =
+    RemoteTheme { EnterCodeContent("Living Room", type, TextFieldState(code), status, onCancel = {}, Modifier) }
 
 @Preview
 @Composable
@@ -264,3 +292,11 @@ private fun EnterCodeCheckingPreview() = EnterCodePreview("89C853", CodeStatus.C
 @Preview
 @Composable
 private fun EnterCodeWrongPreview() = EnterCodePreview("89C853", CodeStatus.WRONG)
+
+@Preview
+@Composable
+private fun EnterCodeAppleTvPreview() = EnterCodePreview("04", CodeStatus.TYPING, TvType.APPLE_TV)
+
+@Preview
+@Composable
+private fun EnterCodeAppleTvWrongPreview() = EnterCodePreview("", CodeStatus.WRONG, TvType.APPLE_TV)

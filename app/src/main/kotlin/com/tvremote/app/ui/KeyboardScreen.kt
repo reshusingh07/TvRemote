@@ -43,6 +43,7 @@ import com.tvremote.core.AtvStatus
 import com.tvremote.core.ConnectionState
 import com.tvremote.core.Phase
 import com.tvremote.core.TextBox
+import com.tvremote.core.TvType
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -61,13 +62,23 @@ internal fun KeyboardScreen(
     onKey: (code: Int) -> Boolean,
     onNavigate: () -> Unit,
     tvAddress: String? = null,
+    type: TvType = TvType.ANDROID_TV,
 ) {
     BackHandler(onBack = onNavigate)
     val text = rememberTextFieldState(box.text)
-    val mirror = remember(text) { TextMirror(text) }
+    val isApple = type == TvType.APPLE_TV
+    val mirror = remember(text) { TextMirror(text, replacesAll = isApple) }
     val latestBox by rememberUpdatedState(box)
     val latestOnType by rememberUpdatedState(onType)
-    val latestOnKey by rememberUpdatedState(onKey)
+    val latestOnKey by rememberUpdatedState { code: Int ->
+        if (isApple && code == KeyEvent.KEYCODE_ENTER) {
+            // It has no such key. The results are reached with the arrows.
+            onNavigate()
+            true
+        } else {
+            onKey(code)
+        }
+    }
     LaunchedEffect(mirror) { mirror.run({ latestBox }, { latestOnType(it) }, { latestOnKey(it) }) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -115,8 +126,9 @@ internal fun OutlinePill(@DrawableRes icon: Int, @StringRes text: Int, onClick: 
 /**
  * Keeps [text] and the box on the TV the same, whichever of them changes. A TV garbles text that follows a delete
  * too quickly, so each step waits for the TV to report the last one, and starts from what the TV reported.
+ * With [replacesAll] every step sends the whole text instead.
  */
-private class TextMirror(private val text: TextFieldState) {
+private class TextMirror(private val text: TextFieldState, private val replacesAll: Boolean) {
     private var isEntered by mutableStateOf(false)
 
     /** Sent once the TV has all the text. */
@@ -147,9 +159,9 @@ private class TextMirror(private val text: TextFieldState) {
                 continue
             }
             val kept = onTv.commonPrefixWith(target).length
-            val deletes = onTv.codePointCount(kept, onTv.length).coerceAtMost(MOST_DELETES)
+            val deletes = if (replacesAll) 0 else onTv.codePointCount(kept, onTv.length).coerceAtMost(MOST_DELETES)
             val next = if (deletes > 0) onTv.take(onTv.offsetByCodePoints(onTv.length, -deletes)) else target
-            val isSent = if (deletes > 0) (1..deletes).all { onKey(KeyEvent.KEYCODE_DEL) } else onType(target.drop(kept))
+            val isSent = if (deletes > 0) (1..deletes).all { onKey(KeyEvent.KEYCODE_DEL) } else onType(if (replacesAll) target else target.drop(kept))
             if (!isSent) {
                 isEntered = false
                 follow()

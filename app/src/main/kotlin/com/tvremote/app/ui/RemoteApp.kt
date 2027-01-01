@@ -37,6 +37,7 @@ import com.tvremote.app.Voice
 import com.tvremote.app.hasTwin
 import com.tvremote.app.screenFor
 import com.tvremote.core.Phase
+import com.tvremote.core.TvType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -70,7 +71,7 @@ internal fun RemoteApp(
                 tvs = state.nearby,
                 saved = state.saved?.tvs.orEmpty(),
                 pairingWith = state.pairingWith,
-                hasFailed = state.pairingFailed,
+                failedPairing = state.failedPairing,
                 hasSearchedLong = hasSearchedLong,
                 onChoose = viewModel::choose,
                 onConnectAddress = viewModel::connectTo,
@@ -84,6 +85,7 @@ internal fun RemoteApp(
                 wrongCodes = state.wrongCodes,
                 onCode = viewModel::submitCode,
                 onCancel = viewModel::cancelPairing,
+                type = state.pairingWith?.type ?: TvType.ANDROID_TV,
             )
         }
         Screen.REMOTE -> state.saved?.let { Remote(state, it, viewModel, onOpenSettings) }
@@ -141,6 +143,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     // Another text box opens the keyboard again.
     var isNavigating by rememberSaveable(textBox?.label) { mutableStateOf(false) }
     val tvName = state.current?.title.orEmpty()
+    val type = state.current?.type ?: TvType.ANDROID_TV
     val tvAddress = state.current?.takeIf(saved.tvs::hasTwin)?.host
     val padMode = if (saved.isSwipePad) PadMode.SWIPE else PadMode.ARROWS
     val actions = RemoteActions(
@@ -172,7 +175,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     val voiceLevel = viewModel.voiceLevel.collectAsStateWithLifecycle()
     // The voice search can have a text box of its own, but the lit microphone has to stay in sight.
     if (textBox == null || isNavigating || state.voice != Voice.OFF) {
-        RemoteScreen(tvName, state.connection, padMode, isPairing = state.pairingWith != null, actions, tvAddress, state.voice, voiceLevel::value, isTouchpadHintShown)
+        RemoteScreen(tvName, state.connection, padMode, isPairing = state.pairingWith != null, actions, tvAddress, state.voice, voiceLevel::value, isTouchpadHintShown, type)
     } else {
         KeyboardScreen(
             tvName,
@@ -185,6 +188,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
             onKey = { viewModel.key(it) || felt(isSent = false) },
             onNavigate = { isNavigating = true },
             tvAddress,
+            type,
         )
     }
     if (isListOpen) {

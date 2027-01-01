@@ -29,6 +29,7 @@ import com.tvremote.core.DiscoveredTv
 import com.tvremote.core.Phase
 import com.tvremote.core.SavedTv
 import com.tvremote.core.TextBox
+import com.tvremote.core.TvType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.junit.Rule
@@ -94,6 +95,34 @@ class RemoteAppTest {
         state = paired
         assertShows("Living Room")
         rule.onNode(hasStateDescription("Connected")).assertExists()
+    }
+
+    @Test
+    fun `an Android TV has mute and voice, an Apple TV play and pause instead`() {
+        fun assertKeys(present: List<String>, missing: List<String>) {
+            present.forEach { rule.onNodeWithContentDescription(it).assertExists() }
+            missing.forEach { rule.onNodeWithContentDescription(it).assertDoesNotExist() }
+        }
+        val shared = listOf("Power", "Back", "Home", "Volume down", "Volume up")
+        showApp(withVoice)
+        assertKeys(shared + "Mute" + "Voice search", listOf("Play or pause"))
+        val apple = tv.copy(type = TvType.APPLE_TV)
+        for (phase in listOf(Phase.CONNECTED, Phase.CONNECTING)) {
+            state = withVoice.copy(saved = Saved(listOf(apple)), connection = ConnectionState(phase, AtvStatus(ready = true)))
+            assertKeys(shared + "Play or pause", listOf("Mute", "Voice search"))
+        }
+    }
+
+    @Test
+    fun `of two TVs with the same name only the Apple TV is named as one`() {
+        val apple = nearby.copy(host = "10.0.0.3", type = TvType.APPLE_TV, port = 49153)
+        showApp(noTvs.copy(nearby = listOf(nearby, apple)))
+        assertShows("10.0.0.2")
+        assertShows("Apple TV · 10.0.0.3")
+        state = state.copy(pairingWith = apple, awaitingCode = true)
+        assertShows("Type the 4 digits shown on Bedroom.")
+        state = noTvs.copy(nearby = listOf(nearby, apple), failedPairing = TvType.APPLE_TV)
+        rule.onNodeWithText("AirPlay and HomeKit", substring = true).assertExists()
     }
 
     @Test
