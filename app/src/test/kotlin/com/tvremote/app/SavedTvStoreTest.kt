@@ -1,7 +1,8 @@
 package com.tvremote.app
 
 import androidx.datastore.core.DataStoreFactory
-import com.tvremote.androidtv.SavedTv
+import com.tvremote.core.SavedTv
+import com.tvremote.core.TvType
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -90,6 +91,24 @@ class SavedTvStoreTest {
             forget(living.key)
         }
         assertEquals(Saved(isSwipePad = true), afterStart { saved.first() })
+    }
+
+    @Test
+    fun `a file from before Apple TVs were supported loads as it was`() {
+        file.writeBytes("0a120a016112035233471a0831302e302e302e311801220161".hexToByteArray())
+        assertEquals(Saved(listOf(SavedTv("a", "R3G", "10.0.0.1", type = TvType.ANDROID_TV)), isSwipePad = true, lastUsed = "a"), afterStart { saved.first() })
+    }
+
+    @Test
+    fun `an Apple TV keeps its kind and its latest port`() {
+        val apple = SavedTv("key-3", "R3G", "10.0.0.3", type = TvType.APPLE_TV, port = 49153)
+        afterStart {
+            save(living)
+            save(apple)
+            rename(apple.key, "Kitchen")
+            save(apple.copy(port = 49200))
+        }
+        assertEquals(listOf(living, apple.copy(label = "Kitchen", port = 49200)), afterStart { saved.first() }.tvs)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.tvremote.androidtv
 
+import com.tvremote.core.DiscoveredTv
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import kotlin.test.Test

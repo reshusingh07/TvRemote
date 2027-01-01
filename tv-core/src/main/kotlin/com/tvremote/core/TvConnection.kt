@@ -1,5 +1,6 @@
-package com.tvremote.androidtv
+package com.tvremote.core
 
+import android.net.Network
 import java.io.IOException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -13,13 +14,31 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+enum class TvType { ANDROID_TV, APPLE_TV }
+
 /**
  * A paired TV. [key] is its fingerprint and the only reliable identity: names repeat and addresses change.
  * [name] is how the TV announces itself, which the search relies on. [label] is the user's own name for it.
+ * [port] is 0 for an Android TV, which always uses the same one.
  */
-data class SavedTv(val key: String, val name: String, val host: String, val label: String = "") {
+data class SavedTv(
+    val key: String,
+    val name: String,
+    val host: String,
+    val label: String = "",
+    val type: TvType = TvType.ANDROID_TV,
+    val port: Int = 0,
+) {
     val title: String get() = label.ifEmpty { name }
 }
+
+data class DiscoveredTv(
+    val name: String,
+    val host: String,
+    val network: Network?,
+    val type: TvType = TvType.ANDROID_TV,
+    val port: Int = 0,
+)
 
 enum class Phase {
     IDLE,
@@ -46,9 +65,9 @@ data class ConnectionState(val phase: Phase = Phase.IDLE, val status: AtvStatus 
 class TvConnection(
     val tv: SavedTv,
     private val nearby: () -> List<DiscoveredTv>,
-    private val open: suspend (DiscoveredTv) -> AtvSession,
+    private val open: suspend (DiscoveredTv) -> TvSession,
     private val onConnected: suspend (DiscoveredTv) -> Unit = {},
-    private val onLost: (AtvSession, IOException) -> Unit = { _, _ -> },
+    private val onLost: (TvSession, IOException) -> Unit = { _, _ -> },
     private val retryDelay: (failures: Int) -> Duration = ::backoff,
 ) {
     private val _state = MutableStateFlow(ConnectionState())
@@ -57,10 +76,10 @@ class TvConnection(
     private val retry = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
-    private var session: AtvSession? = null
+    private var session: TvSession? = null
 
     /** Where the TV was last, which may be newer than [tv]. */
-    private var expected = DiscoveredTv(tv.name, tv.host, network = null)
+    private var expected = DiscoveredTv(tv.name, tv.host, network = null, tv.type, tv.port)
 
     /** Ends the current wait between two tries, for when something suggests the TV is reachable again. */
     fun retryNow() {
@@ -68,12 +87,12 @@ class TvConnection(
     }
 
     /** False when not connected. The command is dropped, but it does trigger a new try. */
-    fun send(command: AtvSession.() -> Boolean): Boolean = readySession()?.command() == true
+    fun send(command: TvSession.() -> Boolean): Boolean = readySession()?.command() == true
 
-    /** See [AtvSession.speak]. */
+    /** See [TvSession.speak]. */
     suspend fun speak(sound: Flow<ByteArray>): Boolean = readySession()?.speak(sound) == true
 
-    private fun readySession(): AtvSession? = session?.takeIf { it.status.value.ready }.also { if (it == null) retryNow() }
+    private fun readySession(): TvSession? = session?.takeIf { it.status.value.ready }.also { if (it == null) retryNow() }
 
     /** Returns only when trying again cannot help; [state] then says why. */
     suspend fun run() {
@@ -126,7 +145,11 @@ class TvConnection(
     }
 
     private suspend fun serve(location: DiscoveredTv): Pair<Boolean, IOException> = coroutineScope {
-        val current = open(location)
+        val current = try {
+            open(location)
+        } catch (e: IOException) {
+            return@coroutineScope false to e
+        }
         session = current
         var wasConnected = false
         val watcher = launch {
@@ -162,4 +185,4 @@ class TvConnection(
 }
 
 /** 1, 2, 4, 8, then every 15 seconds. */
-internal fun backoff(failures: Int): Duration = minOf(1.seconds * (1 shl failures.coerceAtMost(4)), 15.seconds)
+fun backoff(failures: Int): Duration = minOf(1.seconds * (1 shl failures.coerceAtMost(4)), 15.seconds)

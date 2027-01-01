@@ -30,13 +30,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import com.tvremote.androidtv.AtvStatus
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.TextBox
-import com.tvremote.androidtv.Volume
 import com.tvremote.app.R
 import com.tvremote.app.Voice
+import com.tvremote.core.AtvStatus
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.Phase
+import com.tvremote.core.TextBox
+import com.tvremote.core.TvType
+import com.tvremote.core.Volume
 import kotlin.math.roundToInt
 
 internal class RemoteActions(
@@ -64,6 +65,7 @@ internal fun RemoteScreen(
     voice: Voice = Voice.OFF,
     voiceLevel: () -> Float = { 0f },
     isTouchpadHintShown: Boolean = true,
+    type: TvType = TvType.ANDROID_TV,
 ) {
     when (connection.phase) {
         Phase.PAIR_AGAIN -> ScreenColumn(RemoteDimens.remotePadding, Ambient.MOVING) {
@@ -115,9 +117,9 @@ internal fun RemoteScreen(
                 below = {
                     Column(Modifier.dimmed(!connection.isListening), verticalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
                         // Until the TV has answered nobody knows, and the keys should not move on every reconnect.
-                        val hasVoice = connection.phase != Phase.CONNECTED || connection.status.hasVoice
+                        val hasVoice = type == TvType.ANDROID_TV && (connection.phase != Phase.CONNECTED || connection.status.hasVoice)
                         NavigationKeys(hasVoice, voice, actions)
-                        VolumeKeys(isMuted = connection.status.volume?.muted == true, actions)
+                        VolumeKeys(isMuted = connection.status.volume?.muted == true, type, actions)
                     }
                 },
             )
@@ -192,20 +194,16 @@ private fun NavigationKeys(hasVoice: Boolean, voice: Voice, actions: RemoteActio
 }
 
 @Composable
-private fun VolumeKeys(isMuted: Boolean, actions: RemoteActions) = Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
-    val colors = MaterialTheme.colorScheme
+private fun VolumeKeys(isMuted: Boolean, type: TvType, actions: RemoteActions) = Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
     val round = CornerSize(50)
     val straight = CornerSize(0)
-    val muted = stringResource(R.string.volume_muted)
-    RemoteKey(
-        R.drawable.ic_mute,
-        R.string.key_mute,
-        actions.send(KeyEvent.KEYCODE_VOLUME_MUTE),
-        Modifier.weight(MUTE_WEIGHT).height(RemoteDimens.lowKeyHeight).semantics { if (isMuted) stateDescription = muted },
-        CircleShape,
-        base = if (isMuted) colors.primaryContainer else GlassColors.key.base,
-        tint = if (isMuted) colors.primary else colors.onSurface,
-    )
+    val side = Modifier.weight(MUTE_WEIGHT).height(RemoteDimens.lowKeyHeight)
+    when (type) {
+        TvType.ANDROID_TV -> MuteKey(isMuted, actions, side)
+        // An Apple TV cannot be muted by a remote.
+        TvType.APPLE_TV ->
+            RemoteKey(R.drawable.ic_play_pause, R.string.key_play_pause, actions.send(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE), side, CircleShape)
+    }
     Row(Modifier.weight(1f).glass(CircleShape, GlassColors.key), verticalAlignment = Alignment.CenterVertically) {
         val half = Modifier.weight(1f).height(RemoteDimens.lowKeyHeight)
         RemoteKey(
@@ -228,6 +226,21 @@ private fun VolumeKeys(isMuted: Boolean, actions: RemoteActions) = Row(horizonta
             repeats = true,
         )
     }
+}
+
+@Composable
+private fun MuteKey(isMuted: Boolean, actions: RemoteActions, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val muted = stringResource(R.string.volume_muted)
+    RemoteKey(
+        R.drawable.ic_mute,
+        R.string.key_mute,
+        actions.send(KeyEvent.KEYCODE_VOLUME_MUTE),
+        modifier.semantics { if (isMuted) stateDescription = muted },
+        CircleShape,
+        base = if (isMuted) colors.primaryContainer else GlassColors.key.base,
+        tint = if (isMuted) colors.primary else colors.onSurface,
+    )
 }
 
 private fun RemoteActions.send(code: Int) = { isRepeat: Boolean -> onKey(code, isRepeat) }
@@ -265,9 +278,10 @@ private fun RemotePreview(
     textBox: TextBox? = null,
     hasVoice: Boolean = true,
     voice: Voice = Voice.OFF,
+    type: TvType = TvType.ANDROID_TV,
 ) = RemoteTheme {
     val status = if (phase == Phase.CONNECTED) AtvStatus(ready = true, poweredOn = poweredOn, volume = Volume(39, 100, muted), textBox = textBox, features = if (hasVoice) 623 else 615) else AtvStatus()
-    RemoteScreen("Living Room", ConnectionState(phase, status), padMode, isPairing = false, RemoteActions(), voice = voice, voiceLevel = { 0.8f })
+    RemoteScreen("Living Room", ConnectionState(phase, status), padMode, isPairing = false, RemoteActions(), voice = voice, voiceLevel = { 0.8f }, type = type)
 }
 
 @Preview
@@ -309,6 +323,10 @@ private fun RemotePairAgainPreview() = RemotePreview(Phase.PAIR_AGAIN)
 @Preview
 @Composable
 private fun RemoteIdentityChangedPreview() = RemotePreview(Phase.IDENTITY_CHANGED)
+
+@Preview
+@Composable
+private fun RemoteAppleTvPreview() = RemotePreview(Phase.CONNECTED, padMode = PadMode.SWIPE, hasVoice = false, type = TvType.APPLE_TV)
 
 @Preview(fontScale = 2f)
 @Composable

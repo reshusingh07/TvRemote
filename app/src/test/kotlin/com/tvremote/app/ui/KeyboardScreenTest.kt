@@ -13,10 +13,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
-import com.tvremote.androidtv.AtvStatus
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.TextBox
+import com.tvremote.core.AtvStatus
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.Phase
+import com.tvremote.core.TextBox
+import com.tvremote.core.TvType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.junit.Rule
@@ -35,7 +36,7 @@ class KeyboardScreenTest {
 
     private val field get() = rule.onNode(hasSetTextAction())
 
-    private fun show(firstText: String = "") {
+    private fun show(firstText: String = "", type: TvType = TvType.ANDROID_TV) {
         box = box.copy(text = firstText)
         rule.setContent {
             RemoteTheme {
@@ -48,6 +49,7 @@ class KeyboardScreenTest {
                     onType = { send(it) },
                     onKey = { send(if (it == KeyEvent.KEYCODE_DEL) "<" else "key $it") },
                     onNavigate = { isNavigating = true },
+                    type = type,
                 )
             }
         }
@@ -112,6 +114,30 @@ class KeyboardScreenTest {
         tvReports("the")
         assertSent()
         assertText("the")
+    }
+
+    @Test
+    fun `an Apple TV gets the whole text each time, also for corrections`() {
+        show("teh", TvType.APPLE_TV)
+        field.performTextReplacement("the")
+        assertSent("the")
+        tvReports("the")
+        field.performTextReplacement("")
+        assertSent("")
+        tvReports("")
+        assertSent()
+    }
+
+    @Test
+    fun `on an Apple TV the phone's Go key sends the last letters, then leads back to the remote`() {
+        show(type = TvType.APPLE_TV)
+        field.performTextInput("lofi")
+        field.performImeAction()
+        assertSent("lofi")
+        assertEquals(false, isNavigating)
+        tvReports("lofi")
+        assertSent()
+        assertEquals(true, isNavigating)
     }
 
     @Test

@@ -1,4 +1,4 @@
-package com.tvremote.androidtv
+package com.tvremote.core
 
 import android.content.Context
 import android.net.ConnectivityManager

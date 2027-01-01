@@ -3,8 +3,8 @@ package com.tvremote.app
 import android.app.Application
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
-import com.tvremote.androidtv.DiscoveredTv
-import com.tvremote.androidtv.SavedTv
+import com.tvremote.core.DiscoveredTv
+import com.tvremote.core.SavedTv
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test

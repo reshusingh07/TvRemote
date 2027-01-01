@@ -1,25 +1,34 @@
 package com.tvremote.app
 
 import android.app.Application
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.tvremote.androidtv.AtvAddress
-import com.tvremote.androidtv.AtvException
 import com.tvremote.androidtv.AtvPairing
 import com.tvremote.androidtv.AtvSession
 import com.tvremote.androidtv.ClientIdentity
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.DiscoveredTv
-import com.tvremote.androidtv.KeyAction
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.SavedTv
-import com.tvremote.androidtv.TvConnection
 import com.tvremote.androidtv.discoverAndroidTvs
 import com.tvremote.androidtv.loadKeystoreIdentity
-import com.tvremote.androidtv.networkArrivals
+import com.tvremote.appletv.AppleTvIdentity
+import com.tvremote.appletv.AppleTvPairing
+import com.tvremote.appletv.AppleTvSession
+import com.tvremote.appletv.discoverAppleTvs
+import com.tvremote.appletv.loadAppleTvIdentity
+import com.tvremote.core.AtvAddress
+import com.tvremote.core.AtvException
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.DiscoveredTv
+import com.tvremote.core.KeyAction
+import com.tvremote.core.Phase
+import com.tvremote.core.SavedTv
+import com.tvremote.core.TvConnection
+import com.tvremote.core.TvPairing
+import com.tvremote.core.TvSession
+import com.tvremote.core.TvType
+import com.tvremote.core.networkArrivals
 import java.io.IOException
 import javax.net.SocketFactory
 import kotlinx.coroutines.CancellationException
@@ -28,6 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +52,8 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -59,6 +71,9 @@ internal enum class Voice {
     DONE,
     FAILED,
 }
+
+/** How TVs list this phone. */
+private const val CLIENT_NAME = "TV Remote PoC"
 
 private const val ASSISTANT = "com.google.android.katniss"
 
@@ -78,7 +93,7 @@ internal data class RemoteState(
     val awaitingCode: Boolean = false,
     /** Counted, so that a second wrong code can be told from the first. */
     val wrongCodes: Int = 0,
-    val pairingFailed: Boolean = false,
+    val failedPairing: TvType? = null,
     /** Key of a TV that was just paired and is called the same as another one. */
     val needsName: String? = null,
     val currentKey: String? = null,
@@ -100,11 +115,12 @@ internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
     else -> Screen.REMOTE
 }
 
-/** [openSession] replaces the real connection, null uses the TV's address and the phone's identity. */
+/** [openSession] replaces the real connection. Without it, or when it returns null, the app uses the TV's address and the phone's identity. */
 internal class RemoteViewModel @JvmOverloads constructor(
     application: Application,
     loadIdentity: suspend () -> ClientIdentity = ::loadKeystoreIdentity,
-    private val openSession: ((tv: SavedTv, location: DiscoveredTv) -> AtvSession)? = null,
+    private val loadAppleIdentity: (Context) -> AppleTvIdentity = ::loadAppleTvIdentity,
+    private val openSession: ((tv: SavedTv, location: DiscoveredTv) -> TvSession?)? = null,
 ) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(RemoteState())
     val state: StateFlow<RemoteState> = _state.asStateFlow()
@@ -120,13 +136,16 @@ internal class RemoteViewModel @JvmOverloads constructor(
         loadIdentity().also { log("Identity ready in ${SystemClock.elapsedRealtime() - start} ms") }
     }
 
+    private val appleIdentityLock = Mutex()
+    private var appleIdentity: AppleTvIdentity? = null
+
     private var openedAt = 0L
     private var running: Job? = null
     private var connecting: Job? = null
 
     @Volatile
     private var connection: TvConnection? = null
-    private var pairing: AtvPairing? = null
+    private var pairing: TvPairing? = null
     private var checking: Job? = null
     private var speaking: Job? = null
 
@@ -166,7 +185,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
         hangUp()
     }
 
-    fun chooseTv() = _state.update { it.copy(isChoosingTv = true, pairingFailed = false) }
+    fun chooseTv() = _state.update { it.copy(isChoosingTv = true, failedPairing = null) }
 
     fun stopChoosing() {
         _state.update { it.copy(isChoosingTv = false) }
@@ -190,17 +209,21 @@ internal class RemoteViewModel @JvmOverloads constructor(
         choose(_state.value.nearby.find { it.host == host } ?: DiscoveredTv(host, host, network = null))
     }
 
-    private suspend fun search() {
+    private suspend fun search() = coroutineScope {
         log("Searching")
-        discoverAndroidTvs(getApplication(), onAnswer = ::retryIfWaitingFor).collect { tvs ->
-            log("Found: ${tvs.joinToString { "${it.name} ${it.host} network=${it.network}" }}")
-            _state.update { it.copy(nearby = tvs) }
-            tvs.forEach { retryIfWaitingFor(it.name) }
-        }
+        launch { discoverAndroidTvs(getApplication(), onAnswer = { retryIfWaitingFor(TvType.ANDROID_TV, it) }).collect { showNearby(TvType.ANDROID_TV, it) } }
+        launch { discoverAppleTvs(getApplication()).collect { showNearby(TvType.APPLE_TV, it) } }
     }
 
-    private fun retryIfWaitingFor(name: String) {
-        connection?.takeIf { it.tv.name == name }?.retryNow()
+    /** Each search only knows the TVs of its own [type]. */
+    private fun showNearby(type: TvType, tvs: List<DiscoveredTv>) {
+        log("Found $type: ${tvs.joinToString { "${it.name} ${it.host} network=${it.network}" }}")
+        _state.update { state -> state.copy(nearby = (state.nearby.filter { it.type != type } + tvs).sortedBy { it.type }) }
+        tvs.forEach { retryIfWaitingFor(type, it.name) }
+    }
+
+    private fun retryIfWaitingFor(type: TvType, name: String) {
+        connection?.takeIf { it.tv.type == type && it.tv.name == name }?.retryNow()
     }
 
     fun connect(tv: SavedTv) {
@@ -235,19 +258,18 @@ internal class RemoteViewModel @JvmOverloads constructor(
         var startedAt = 0L
         val next = TvConnection(
             tv = tv,
-            nearby = { _state.value.nearby },
+            nearby = { _state.value.nearby.filter { it.type == tv.type } },
             open = { location ->
                 startedAt = SystemClock.elapsedRealtime()
                 log("Trying ${location.host} network=${location.network}")
-                openSession?.invoke(tv, location)
-                    ?: AtvSession(location.address(), identity.await(), tv.key, onMessage = { if (isDebugBuild) log("TV: $it") })
+                openSession?.invoke(tv, location) ?: newSession(tv, location)
             },
             onConnected = { location ->
                 val now = SystemClock.elapsedRealtime()
                 log("Connected in ${now - startedAt} ms, ${now - openedAt} ms after opening the app")
                 // A TV added by address gets its own name once the search has seen it.
                 val name = _state.value.nearby.find { it.host == location.host }?.name ?: location.name
-                store("save the TV address") { save(tv.copy(name = name, host = location.host)) }
+                store("save the TV address") { save(tv.copy(name = name, host = location.host, port = location.port)) }
             },
             onLost = { session, cause ->
                 val after = SystemClock.elapsedRealtime() - startedAt
@@ -270,6 +292,24 @@ internal class RemoteViewModel @JvmOverloads constructor(
             connection = null
             show(next.state.value)
         }
+    }
+
+    private suspend fun newSession(tv: SavedTv, location: DiscoveredTv): TvSession {
+        val onMessage = { message: String -> log("TV: $message") }
+        return when (tv.type) {
+            TvType.ANDROID_TV -> AtvSession(location.address(), identity.await(), tv.key, onMessage = onMessage)
+            TvType.APPLE_TV -> AppleTvSession(location.address(), location.port, appleIdentity(), tv.key, CLIENT_NAME, onMessage)
+        }
+    }
+
+    private suspend fun newPairing(tv: DiscoveredTv): TvPairing = when (tv.type) {
+        TvType.ANDROID_TV -> AtvPairing(tv.address(), identity.await())
+        TvType.APPLE_TV -> AppleTvPairing(tv.address(), tv.port, appleIdentity())
+    }
+
+    /** Only loaded when there is an Apple TV. A failure is not remembered, because the next try may work. */
+    private suspend fun appleIdentity(): AppleTvIdentity = appleIdentityLock.withLock {
+        appleIdentity ?: withContext(Dispatchers.IO) { loadAppleIdentity(getApplication()) }.also { appleIdentity = it }
     }
 
     fun forget(tv: SavedTv) {
@@ -307,22 +347,22 @@ internal class RemoteViewModel @JvmOverloads constructor(
     /** After a reset the TV may have a new address, so the search result comes first. */
     fun pairAgain() {
         val tv = _state.value.current ?: return
-        val named = _state.value.nearby.filter { it.name == tv.name }
-        pair(named.find { it.host == tv.host } ?: named.firstOrNull() ?: DiscoveredTv(tv.name, tv.host, network = null))
+        val named = _state.value.nearby.filter(tv::isNamedLike)
+        pair(named.find { it.host == tv.host } ?: named.firstOrNull() ?: DiscoveredTv(tv.name, tv.host, network = null, tv.type, tv.port))
     }
 
     private fun pair(tv: DiscoveredTv) {
         if (_state.value.pairingWith != null) return
         hangUp()
-        _state.update { it.copy(pairingWith = tv, pairingFailed = false) }
+        _state.update { it.copy(pairingWith = tv, failedPairing = null) }
         viewModelScope.launch {
-            var attempt: AtvPairing? = null
+            var attempt: TvPairing? = null
             try {
-                val identity = identity.await()
-                if (_state.value.pairingWith !== tv) return@launch
-                attempt = AtvPairing(tv.address(), identity)
+                val next = newPairing(tv)
+                if (_state.value.pairingWith !== tv) return@launch next.close()
+                attempt = next
                 pairing = attempt
-                attempt.start("TV Remote PoC")
+                attempt.start(CLIENT_NAME)
                 if (pairing !== attempt) return@launch
                 log("The TV is showing a code")
                 _state.update { it.copy(awaitingCode = true) }
@@ -330,7 +370,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
                 // Closing the socket is how a pairing is cancelled, so that is not a failure to report.
                 if (pairing !== attempt) return@launch
                 log("Pairing failed to start: ${e.describe()}")
-                failPairing()
+                failPairing(tv.type)
             }
         }
     }
@@ -350,8 +390,8 @@ internal class RemoteViewModel @JvmOverloads constructor(
             log("Sending code")
             try {
                 val replaced = _state.value.takeIf { it.connection.phase == Phase.IDENTITY_CHANGED }
-                    ?.current?.takeIf { it.name == tv.name }
-                val paired = SavedTv(attempt.finish(code), tv.name, tv.host, replaced?.label.orEmpty())
+                    ?.current?.takeIf { it.isNamedLike(tv) }
+                val paired = SavedTv(attempt.finish(code), tv.name, tv.host, replaced?.label.orEmpty(), tv.type, tv.port)
                 store.save(paired)
                 log("Paired with ${tv.name}")
                 if (replaced != null && replaced.key != paired.key) store.forget(replaced.key)
@@ -368,7 +408,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
             } catch (e: IOException) {
                 if (pairing !== attempt) return@launch
                 log("Pairing failed: ${e.describe()}")
-                failPairing()
+                failPairing(tv.type)
             }
         }
     }
@@ -423,7 +463,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
 
     fun forgetVoiceFailure() = _state.update { if (it.voice == Voice.FAILED) it.copy(voice = Voice.OFF) else it }
 
-    private fun send(what: String, command: AtvSession.() -> Boolean): Boolean {
+    private fun send(what: String, command: TvSession.() -> Boolean): Boolean {
         val isSent = connection?.send(command) == true
         if (!isSent) log("Not connected, $what dropped")
         return isSent
@@ -437,10 +477,11 @@ internal class RemoteViewModel @JvmOverloads constructor(
     /** Pairing again interrupts the connection, so an unfinished attempt has to bring it back. */
     private suspend fun abandonPairing(next: RemoteState.() -> RemoteState = { this }) {
         closePairing(next)
-        _state.value.current?.let(::connect)
+        // The user may have started another pairing meanwhile, which connecting would cancel.
+        if (_state.value.pairingWith == null) _state.value.current?.let(::connect)
     }
 
-    private suspend fun failPairing() = abandonPairing { copy(isChoosingTv = true, pairingFailed = true) }
+    private suspend fun failPairing(type: TvType) = abandonPairing { copy(isChoosingTv = true, failedPairing = type) }
 
     /** [next] is part of the same change, or another screen would show for a moment. */
     private suspend fun closePairing(next: RemoteState.() -> RemoteState = { this }) {

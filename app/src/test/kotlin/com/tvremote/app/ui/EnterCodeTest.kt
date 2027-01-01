@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import com.tvremote.core.TvType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.junit.Rule
@@ -30,8 +31,8 @@ class EnterCodeTest {
     private var wrongCodes by mutableStateOf(0)
     private val field get() = rule.onNodeWithContentDescription("Pairing code")
 
-    private fun showScreen() = rule.setContent {
-        RemoteTheme { EnterCodeScreen("TV", wrongCodes, onCode = { codes += it }, onCancel = { cancels++ }, typed) }
+    private fun showScreen(type: TvType = TvType.ANDROID_TV) = rule.setContent {
+        RemoteTheme { EnterCodeScreen("TV", wrongCodes, onCode = { codes += it }, onCancel = { cancels++ }, typed, type) }
     }
 
     @Test
@@ -81,6 +82,32 @@ class EnterCodeTest {
         rule.onNodeWithText("Checking…").assertExists()
         wrongCodes = 2
         rule.onNodeWithText("That code doesn’t match. Try again.").assertExists()
+    }
+
+    @Test
+    fun `an Apple TV has a code of 4 digits, and after a wrong one the field is empty for the new code`() {
+        showScreen(TvType.APPLE_TV)
+        rule.onNodeWithText("Type the 4 digits shown on TV.").assertExists()
+        field.performTextInput("a04b2")
+        rule.waitForIdle()
+        assertEquals(emptyList(), codes)
+        field.performTextInput("7")
+        rule.onNodeWithText("Checking…").assertExists()
+
+        wrongCodes = 1
+        rule.onNodeWithText("That code doesn’t match. Type the new code on the TV.").assertExists()
+        assertEquals("", typed.text.toString())
+        field.performTextInput("1")
+        rule.onNodeWithText("That code doesn’t match. Type the new code on the TV.").assertDoesNotExist()
+        field.performTextInput("111")
+        rule.waitForIdle()
+        assertEquals(listOf("0427", "1111"), codes)
+    }
+
+    @Test
+    fun `only an Apple TV gets the help for a missing code`() {
+        showScreen()
+        rule.onNodeWithText("AirPlay", substring = true).assertDoesNotExist()
     }
 
     @Test
