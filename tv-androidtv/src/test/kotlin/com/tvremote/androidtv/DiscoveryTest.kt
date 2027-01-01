@@ -78,8 +78,24 @@ class DiscoveryTest {
 
     @Test
     fun `both searches add up, and the address that just answered wins`() {
-        val found = mapOf("A" to DiscoveredTv("A", "10.0.0.1", null), "B" to DiscoveredTv("B", "10.0.0.2", null))
-        val merged = mergeTvs(found, answering = mapOf("B" to "10.0.0.9", "C" to "10.0.0.3"))
+        val found = mapOf("A" to listOf(DiscoveredTv("A", "10.0.0.1", null)), "B" to listOf(DiscoveredTv("B", "10.0.0.2", null)))
+        val merged = mergeTvs(found, answering = mapOf("B" to listOf("10.0.0.9"), "C" to listOf("10.0.0.3")))
         assertEquals(listOf("A" to "10.0.0.1", "B" to "10.0.0.9", "C" to "10.0.0.3"), merged.map { it.name to it.host })
+    }
+
+    @Test
+    fun `a TV that answers from IPv4 and IPv6 is one TV`() {
+        val ipv6 = "fe80::1%wlan0"
+        val found = mapOf("R3G" to listOf(DiscoveredTv("R3G", "10.0.0.1", null)))
+        assertEquals(listOf("10.0.0.1"), mergeTvs(emptyMap(), mapOf("R3G" to listOf(ipv6, "10.0.0.1"))).map { it.host })
+        assertEquals(listOf("10.0.0.1"), mergeTvs(found, mapOf("R3G" to listOf(ipv6))).map { it.host })
+        assertEquals(listOf(ipv6), mergeTvs(emptyMap(), mapOf("R3G" to listOf(ipv6))).map { it.host })
+    }
+
+    @Test
+    fun `two TVs with the same name are both kept, whichever search found them`() {
+        val twins = listOf(DiscoveredTv("R3G", "10.0.0.1", null), DiscoveredTv("R3G", "10.0.0.2", null))
+        assertEquals(twins, mergeTvs(mapOf("R3G" to twins), answering = emptyMap()))
+        assertEquals(twins, mergeTvs(mapOf("R3G" to twins.take(1)), answering = mapOf("R3G" to twins.map { it.host })))
     }
 }
