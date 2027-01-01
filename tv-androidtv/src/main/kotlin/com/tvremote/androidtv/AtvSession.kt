@@ -21,6 +21,7 @@ import com.tvremote.core.KeyAction
 import com.tvremote.core.TextBox
 import com.tvremote.core.TvSession
 import com.tvremote.core.Volume
+import com.tvremote.core.causedByWrongKey
 import com.tvremote.core.closeWhenUnacknowledged
 import com.tvremote.core.openPlain
 import java.io.IOException

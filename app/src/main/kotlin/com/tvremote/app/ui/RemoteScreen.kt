@@ -118,8 +118,8 @@ internal fun RemoteScreen(
                     Column(Modifier.dimmed(!connection.isListening), verticalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
                         // Until the TV has answered nobody knows, and the keys should not move on every reconnect.
                         val hasVoice = type == TvType.ANDROID_TV && (connection.phase != Phase.CONNECTED || connection.status.hasVoice)
-                        NavigationKeys(hasVoice, voice, actions)
-                        VolumeKeys(isMuted = connection.status.volume?.muted == true, type, actions)
+                        NavigationKeys(hasVoice, hasMenu = type == TvType.FIRE_TV, voice, actions)
+                        VolumeKeys(isMuted = connection.status.volume?.muted == true, connection.status.hasVolume, type, actions)
                     }
                 },
             )
@@ -176,7 +176,7 @@ private fun RetryHint(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun NavigationKeys(hasVoice: Boolean, voice: Voice, actions: RemoteActions) = Row(
+private fun NavigationKeys(hasVoice: Boolean, hasMenu: Boolean, voice: Voice, actions: RemoteActions) = Row(
     horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap),
 ) {
     val side = Modifier.weight(1f).height(RemoteDimens.keyHeight)
@@ -191,20 +191,23 @@ private fun NavigationKeys(hasVoice: Boolean, voice: Voice, actions: RemoteActio
         iconSize = RemoteDimens.homeIcon,
     )
     if (hasVoice) VoiceKey(voice, actions.onVoice, side)
+    if (hasMenu) RemoteKey(R.drawable.ic_menu, R.string.key_menu, actions.send(KeyEvent.KEYCODE_MENU), side, CircleShape)
 }
 
 @Composable
-private fun VolumeKeys(isMuted: Boolean, type: TvType, actions: RemoteActions) = Row(horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap)) {
+private fun VolumeKeys(isMuted: Boolean, hasVolume: Boolean, type: TvType, actions: RemoteActions) = Row(
+    horizontalArrangement = Arrangement.spacedBy(RemoteDimens.smallGap),
+) {
     val round = CornerSize(50)
     val straight = CornerSize(0)
     val side = Modifier.weight(MUTE_WEIGHT).height(RemoteDimens.lowKeyHeight)
     when (type) {
         TvType.ANDROID_TV -> MuteKey(isMuted, actions, side)
-        // An Apple TV cannot be muted by a remote.
-        TvType.APPLE_TV ->
+        // An Apple TV cannot be muted by a remote, and a Fire TV never tells whether it is muted.
+        TvType.APPLE_TV, TvType.FIRE_TV ->
             RemoteKey(R.drawable.ic_play_pause, R.string.key_play_pause, actions.send(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE), side, CircleShape)
     }
-    Row(Modifier.weight(1f).glass(CircleShape, GlassColors.key), verticalAlignment = Alignment.CenterVertically) {
+    if (hasVolume) Row(Modifier.weight(1f).glass(CircleShape, GlassColors.key), verticalAlignment = Alignment.CenterVertically) {
         val half = Modifier.weight(1f).height(RemoteDimens.lowKeyHeight)
         RemoteKey(
             R.drawable.ic_volume_down,
@@ -279,8 +282,9 @@ private fun RemotePreview(
     hasVoice: Boolean = true,
     voice: Voice = Voice.OFF,
     type: TvType = TvType.ANDROID_TV,
+    hasVolume: Boolean = true,
 ) = RemoteTheme {
-    val status = if (phase == Phase.CONNECTED) AtvStatus(ready = true, poweredOn = poweredOn, volume = Volume(39, 100, muted), textBox = textBox, features = if (hasVoice) 623 else 615) else AtvStatus()
+    val status = if (phase == Phase.CONNECTED) AtvStatus(ready = true, poweredOn = poweredOn, volume = Volume(39, 100, muted), hasVolume = hasVolume, textBox = textBox, features = if (hasVoice) 623 else 615) else AtvStatus()
     RemoteScreen("Living Room", ConnectionState(phase, status), padMode, isPairing = false, RemoteActions(), voice = voice, voiceLevel = { 0.8f }, type = type)
 }
 
@@ -327,6 +331,14 @@ private fun RemoteIdentityChangedPreview() = RemotePreview(Phase.IDENTITY_CHANGE
 @Preview
 @Composable
 private fun RemoteAppleTvPreview() = RemotePreview(Phase.CONNECTED, padMode = PadMode.SWIPE, hasVoice = false, type = TvType.APPLE_TV)
+
+@Preview
+@Composable
+private fun RemoteFireTvPreview() = RemotePreview(Phase.CONNECTED, hasVoice = false, type = TvType.FIRE_TV)
+
+@Preview
+@Composable
+private fun RemoteFireTvWithoutVolumePreview() = RemotePreview(Phase.CONNECTED, hasVoice = false, type = TvType.FIRE_TV, hasVolume = false)
 
 @Preview(fontScale = 2f)
 @Composable

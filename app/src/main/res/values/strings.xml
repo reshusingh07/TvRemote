@@ -10,6 +10,7 @@
     <string name="key_ok">OK</string>
     <string name="key_back">Back</string>
     <string name="key_home">Home</string>
+    <string name="key_menu">Menu</string>
     <string name="key_mute">Mute</string>
     <string name="key_play_pause">Play or pause</string>
     <string name="key_volume_down">Volume down</string>
@@ -66,10 +67,12 @@
     <string name="action_connect">Connect</string>
     <string name="code_title">Enter the code</string>
     <string name="code_body">Type the 6 characters shown on %1$s.</string>
-    <string name="code_body_apple">Type the 4 digits shown on %1$s.</string>
+    <string name="code_body_digits">Type the 4 digits shown on %1$s.</string>
     <string name="code_wrong_apple">That code doesn’t match. Type the new code on the TV.</string>
     <string name="code_help_apple">No code on the TV? Open Settings &gt; AirPlay and HomeKit on the TV, stay there, then go back here and try again. If that doesn’t help, restart the TV.</string>
+    <string name="code_help_fire">No code on the TV? Try to connect again. If that doesn’t help, restart the TV. Newer Fire TV models with Vega OS aren’t supported.</string>
     <string name="apple_tv_detail">Apple TV · %1$s</string>
+    <string name="fire_tv_detail">Fire TV · %1$s</string>
     <string name="code_checking">Checking…</string>
     <string name="code_wrong">That code doesn’t match. Try again.</string>
     <string name="code_label">Pairing code</string>

@@ -15,4 +15,4 @@ dependencyResolutionManagement {
     }
 }
 
-include(":app", ":tv-core", ":tv-androidtv", ":tv-appletv")
+include(":app", ":tv-core", ":tv-androidtv", ":tv-appletv", ":tv-firetv")

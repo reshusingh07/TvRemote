@@ -16,6 +16,9 @@ import com.tvremote.core.DiscoveredTv
 import com.tvremote.core.Phase
 import com.tvremote.core.SavedTv
 import com.tvremote.core.TvType
+import com.tvremote.firetv.FakeFireTv
+import com.tvremote.firetv.FireTvPairing
+import com.tvremote.firetv.FireTvSession
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
@@ -28,9 +31,9 @@ import kotlinx.coroutines.flow.first
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** An Android TV and an Apple TV with the same name, at the same address but for the port. */
+/** One TV of each kind, all with the same name, at the same address but for the port. */
 @RunWith(RobolectricTestRunner::class)
-class BothKindsTest {
+class TvKindsTest {
     private val application = ApplicationProvider.getApplicationContext<Application>()
     private val androidKeys = CopyOnWriteArrayList<Int>()
     private val androidTv = FakeTv(TestIdentity.tv) {
@@ -40,12 +43,24 @@ class BothKindsTest {
     private val appleTv = FakeAppleTv(codes = listOf("0427", "1111"))
     private val android = SavedTv(TestIdentity.tv.fingerprint, "Living Room", "127.0.0.1")
     private val nearbyApple = DiscoveredTv("Living Room", "127.0.0.1", network = null, TvType.APPLE_TV, appleTv.port)
+    private val fireTv = FakeFireTv(pin = "0427")
+    private val nearbyFire = DiscoveredTv("Living Room", "127.0.0.1", network = null, TvType.FIRE_TV)
+    private val fire = SavedTv(fireTv.key, "Living Room", "127.0.0.1", type = TvType.FIRE_TV, token = fireTv.token)
+    private val here = AtvAddress("127.0.0.1")
     private val phone = testIdentity()
     private var loadAppleIdentity = { phone }
 
     private val app by lazy {
-        RemoteViewModel(application, loadAppleIdentity = { loadAppleIdentity() }) { tv, _ ->
-            if (tv.type == TvType.ANDROID_TV) AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, tv.key, androidTv.port) else null
+        RemoteViewModel(
+            application,
+            loadAppleIdentity = { loadAppleIdentity() },
+            openPairing = { if (it.type == TvType.FIRE_TV) FireTvPairing(here, fireTv.launcherPort, fireTv.remotePort) else null },
+        ) { tv, _ ->
+            when (tv.type) {
+                TvType.ANDROID_TV -> AtvSession(here, TestIdentity.phone.client, tv.key, androidTv.port)
+                TvType.APPLE_TV -> null
+                TvType.FIRE_TV -> FireTvSession(here, tv.token, tv.key, fireTv.launcherPort, fireTv.remotePort)
+            }
         }
     }
 
@@ -57,6 +72,13 @@ class BothKindsTest {
         waitFor("the code") { app.state.value.awaitingCode }
         app.submitCode("0427")
         waitUntilConnected(appleTv.key)
+    }
+
+    private fun pairFire() {
+        app.choose(nearbyFire)
+        waitFor("the code") { app.state.value.awaitingCode }
+        app.submitCode("0427")
+        waitUntilConnected(fireTv.key)
     }
 
     @BeforeTest
@@ -75,6 +97,7 @@ class BothKindsTest {
         application.finishSaving()
         androidTv.close()
         appleTv.close()
+        fireTv.close()
     }
 
     @Test
@@ -111,6 +134,48 @@ class BothKindsTest {
         }
         assertEquals(List(2) { KeyEvent.KEYCODE_DPAD_DOWN }, androidKeys.toList())
         assertEquals(List(2) { listOf("1 down", "1 up") }.flatten(), appleTv.buttons.toList())
+    }
+
+    @Test
+    fun `a Fire TV is paired after a wrong code, saved with its token, and gets the keys`() {
+        app.choose(nearbyFire)
+        waitFor("the code") { app.state.value.awaitingCode }
+        app.submitCode("9999")
+        waitFor("the answer") { app.state.value.wrongCodes == 1 }
+        app.submitCode("0427")
+        waitUntilConnected(fireTv.key)
+        assertEquals(listOf(android, fire), app.state.value.saved?.tvs)
+
+        assertTrue(app.key(KeyEvent.KEYCODE_MENU))
+        waitFor("the Fire TV") { fireTv.keys.toList() == listOf("menu") }
+        app.connect(android)
+        waitUntilConnected(android.key)
+        assertTrue(app.key(KeyEvent.KEYCODE_DPAD_DOWN))
+        waitFor("the Android TV") { androidKeys.size == 1 }
+        app.choose(nearbyFire)
+        waitUntilConnected(fireTv.key)
+        assertEquals(listOf("menu"), fireTv.keys.toList())
+    }
+
+    @Test
+    fun `a phone the Fire TV forgot pairs again without a second entry`() {
+        pairFire()
+        fireTv.acceptsPhone = false
+        app.key(KeyEvent.KEYCODE_HOME)
+        waitFor("the refusal") { app.state.value.connection.phase == Phase.PAIR_AGAIN }
+        fireTv.acceptsPhone = true
+        app.pairAgain()
+        waitFor("the code") { app.state.value.awaitingCode }
+        app.submitCode("0427")
+        waitUntilConnected(fireTv.key)
+        assertEquals(listOf(android, fire), app.state.value.saved?.tvs)
+    }
+
+    @Test
+    fun `a Fire TV that does not answer is reported as one`() {
+        fireTv.close()
+        app.choose(nearbyFire)
+        waitFor("the failure") { app.state.value.failedPairing == TvType.FIRE_TV }
     }
 
     @Test

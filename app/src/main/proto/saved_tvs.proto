@@ -22,9 +22,12 @@ message SavedTvRecord {
   TvKind kind = 5;
   // Only for an Apple TV, whose port can change.
   int32 port = 6;
+  // Only for a Fire TV, which wants to see it with every command.
+  string token = 7;
 }
 
 enum TvKind {
   ANDROID_TV = 0;
   APPLE_TV = 1;
+  FIRE_TV = 2;
 }

@@ -1,27 +1,22 @@
 package com.tvremote.androidtv
 
 import com.tvremote.core.AtvAddress
+import com.tvremote.core.PinnedTrustManager
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.security.MessageDigest
 import java.security.Principal
 import java.security.PrivateKey
-import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedKeyManager
-import javax.net.ssl.X509TrustManager
 
 const val REMOTE_PORT = 6466
 const val PAIRING_PORT = 6467
 
 /** The certificate the TV remembers this phone by. */
 class ClientIdentity(val privateKey: PrivateKey, val certificate: X509Certificate)
-
-internal fun X509Certificate.keyFingerprint(): String =
-    MessageDigest.getInstance("SHA-256").digest(publicKey.encoded).joinToString("") { "%02x".format(it) }
 
 /** [expectedKey] is null only while pairing, where the code on the screen proves the TV's key instead. */
 internal fun Socket.startTls(address: AtvAddress, port: Int, identity: ClientIdentity, expectedKey: String?): SSLSocket {
@@ -32,29 +27,13 @@ internal fun Socket.startTls(address: AtvAddress, port: Int, identity: ClientIde
     return context.socketFactory.createSocket(this, address.host, port, true) as SSLSocket
 }
 
-internal fun Throwable.causedByWrongKey(): Boolean =
-    generateSequence(this) { it.cause }.any { it is WrongKeyException }
-
 /** Only a certificate alert means the TV refused this phone. A handshake cut short is also an SSLException, but can be retried. */
 internal fun Throwable.isRefusalByTv(): Boolean =
     generateSequence(this) { it.cause }.any { it is SSLException && CERTIFICATE_ALERT.containsMatchIn(it.message.orEmpty()) }
 
-internal class WrongKeyException : CertificateException("Unexpected TV key")
-
 private const val CONNECT_TIMEOUT_MS = 4_000
 private const val ALIAS = "client"
 private val CERTIFICATE_ALERT = Regex("alert.*(certificate|unknown_ca|access_denied)", RegexOption.IGNORE_CASE)
-
-private class PinnedTrustManager(private val expectedKey: String?) : X509TrustManager {
-    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-        if (expectedKey != null && chain.first().keyFingerprint() != expectedKey) throw WrongKeyException()
-    }
-
-    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String): Unit =
-        throw CertificateException("Not a server")
-
-    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-}
 
 /** Always offers the one certificate; the default manager may offer none when the TV lists accepted issuers. */
 private class SingleKeyManager(private val identity: ClientIdentity) : X509ExtendedKeyManager() {

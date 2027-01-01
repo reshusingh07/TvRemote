@@ -14,12 +14,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-enum class TvType { ANDROID_TV, APPLE_TV }
+enum class TvType { ANDROID_TV, APPLE_TV, FIRE_TV }
 
 /**
  * A paired TV. [key] is its fingerprint and the only reliable identity: names repeat and addresses change.
  * [name] is how the TV announces itself, which the search relies on. [label] is the user's own name for it.
- * [port] is 0 for an Android TV, which always uses the same one.
+ * [port] is only for an Apple TV, the others always use the same ones. [token] is only for a Fire TV, which wants to see it with every command.
  */
 data class SavedTv(
     val key: String,
@@ -28,6 +28,7 @@ data class SavedTv(
     val label: String = "",
     val type: TvType = TvType.ANDROID_TV,
     val port: Int = 0,
+    val token: String = "",
 ) {
     val title: String get() = label.ifEmpty { name }
 }
@@ -176,7 +177,7 @@ class TvConnection(
         }
     }
 
-    private fun enter(phase: Phase) = _state.update { ConnectionState(phase, AtvStatus(model = it.status.model)) }
+    private fun enter(phase: Phase) = _state.update { ConnectionState(phase, AtvStatus(model = it.status.model, hasVolume = it.status.hasVolume)) }
 
     private companion object {
         const val FAILURES_TO_REPORT = 3
