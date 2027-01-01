@@ -122,6 +122,9 @@ internal class RemoteViewModel @JvmOverloads constructor(
 
     private var openedAt = 0L
     private var running: Job? = null
+
+    /** A pairing can still end after the user has left the app. */
+    private var hasLeft = false
     private var connecting: Job? = null
 
     @Volatile
@@ -143,6 +146,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
     /** Connects to the last used TV. Only runs while the app is open, to save battery. */
     fun start() {
         if (running?.isActive == true) return
+        hasLeft = false
         openedAt = SystemClock.elapsedRealtime()
         running = viewModelScope.launch {
             launch {
@@ -162,6 +166,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
     }
 
     fun stop() {
+        hasLeft = true
         running?.cancel()
         hangUp()
     }
@@ -200,7 +205,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
     }
 
     private fun retryIfWaitingFor(name: String) {
-        connection?.takeIf { it.tv.name == name }?.retryNow()
+        connection?.takeIf { it.tv.name == name }?.seen()
     }
 
     fun connect(tv: SavedTv) {
@@ -208,6 +213,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
         viewModelScope.launch { store("remember ${tv.name}") { use(tv.key) } }
         val previous = connecting
         hangUp()
+        if (hasLeft) return _state.update { it.copy(currentKey = tv.key, connection = ConnectionState()) }
         // Right away, or leaving the app now would bring back the old TV.
         _state.update { it.copy(currentKey = tv.key, connection = ConnectionState(Phase.CONNECTING)) }
         connecting = viewModelScope.launch {

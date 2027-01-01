@@ -18,6 +18,7 @@ import java.io.IOException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,8 @@ class AtvSession(
     private val onMessage: (String) -> Unit = {},
     /** The TV pings once nothing was exchanged for 5 seconds, so this much silence from both sides means it is gone. */
     private val silenceLimit: Duration = 16.seconds,
+    /** From the first attempt to reach the TV. Its pings do not count: a TV can send those without ever being ready. */
+    private val readyLimit: Duration = 8.seconds,
 ) {
     private val _status = MutableStateFlow(AtvStatus())
     val status: StateFlow<AtvStatus> = _status.asStateFlow()
@@ -108,6 +111,7 @@ class AtvSession(
     suspend fun run(): Nothing = coroutineScope {
         val plain = address.openPlain()
         var socket: Socket = plain
+        var isTvVerified = false
         // Blocking reads ignore cancellation; closing the socket is what ends them.
         launch(Dispatchers.IO) {
             try {
@@ -116,9 +120,10 @@ class AtvSession(
                 socket.close()
             }
         }
+        launch { withTimeoutOrNull(readyLimit) { status.first { it.ready } } ?: throw AtvException.NotReady() }
         try {
             withContext(Dispatchers.IO) {
-                val tls = plain.startTls(address, port, identity, tvKey).also { socket = it }
+                val tls = plain.startTls(address, port, identity, tvKey, onVerified = { isTvVerified = true }).also { socket = it }
                 tls.soTimeout = silenceLimit.inWholeMilliseconds.toInt()
                 tls.startHandshake()
                 tls.soTimeout = 0
@@ -133,15 +138,20 @@ class AtvSession(
                         lastExchangeAt = System.nanoTime()
                     }
                 }
+                var hasStarted = false
                 while (true) {
                     val message = tls.inputStream.readMessage(RemoteMessage.ADAPTER)
                     lastHeardAt = System.nanoTime()
                     lastExchangeAt = System.nanoTime()
                     if (message.remote_ping_request == null) onMessage(message.toString()) else pings++
                     handle(message)?.let { queue.send(it) }
-                    if (message.remote_start != null) {
-                        outbox = queue
-                        _status.update { it.copy(ready = true) }
+                    if (message.remote_start != null && !hasStarted) {
+                        hasStarted = true
+                        this@coroutineScope.launch(Dispatchers.IO) {
+                            delay(SETTLE_TIME)
+                            outbox = queue
+                            _status.update { it.copy(ready = true) }
+                        }
                     }
                 }
             }
@@ -150,13 +160,13 @@ class AtvSession(
             currentCoroutineContext().ensureActive()
             throw when {
                 e.causedByWrongKey() -> AtvException.IdentityChanged(e)
-                e.isRefusalByTv() -> AtvException.NotPaired(e)
+                isTvVerified && e.isRefusalByTv() -> AtvException.NotPaired(e)
                 else -> e
             }
         } finally {
+            currentCoroutineContext().job.cancelChildren()
             outbox = null
             _status.update { AtvStatus(model = it.model) }
-            currentCoroutineContext().job.cancelChildren()
         }
     }
 
@@ -262,6 +272,9 @@ class AtvSession(
         const val KEYCODE_SEARCH = 84
         const val CHANNEL_IN_MONO = 16
         const val ENCODING_PCM_16BIT = 2
+
+        /** A real TV ignored half of the keys sent as soon as it had started, and none of those sent 100 ms later. */
+        val SETTLE_TIME = 150.milliseconds
         val VOICE_START_LIMIT = 5.seconds
         val SPEECH_LIMIT = 10.seconds
     }

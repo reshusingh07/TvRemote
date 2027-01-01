@@ -42,13 +42,14 @@ class TvConnectionTest {
         host: String = "saved",
         onConnected: (DiscoveredTv) -> Unit = {},
         retryDelay: (Int) -> Duration = { 20.milliseconds },
+        readyLimit: Duration = 8.seconds,
     ) = TvConnection(
         tv = SavedTv(livingKey, "Living", host),
         nearby = { nearby },
         open = {
             tried += it.host
             triedNetworks += it.network
-            AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, livingKey, ports[it.host] ?: closedPort)
+            AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, livingKey, ports[it.host] ?: closedPort, readyLimit = readyLimit)
         },
         onConnected = onConnected,
         retryDelay = retryDelay,
@@ -174,6 +175,7 @@ class TvConnectionTest {
         val hangUp = CountDownLatch(1)
         FakeTv(TestIdentity.phone) { stayConnected() }.use { other ->
             FakeTv {
+                if (hangUp.count == 0L) stayConnected()
                 greet()
                 hangUp.await()
             }.use { living ->
@@ -214,6 +216,80 @@ class TvConnectionTest {
                 running(connection) {
                     connection.reaches(Phase.CONNECTED)
                     assertEquals(listOf("a", "b"), tried.toList())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a TV that never gets ready is reported after one try, and still connects later`() {
+        val connections = AtomicInteger()
+        FakeTv {
+            if (connections.incrementAndGet() == 1) read(RemoteMessage.ADAPTER) else stayConnected()
+        }.use { tv ->
+            ports["saved"] = tv.port
+            val connection = connection(readyLimit = 500.milliseconds, retryDelay = { 1.hours })
+            running(connection) {
+                connection.reaches(Phase.UNREACHABLE)
+                assertEquals(1, tried.size)
+                connection.retryNow()
+                connection.reaches(Phase.CONNECTED)
+            }
+        }
+    }
+
+    @Test
+    fun `of two TVs with the same name, one that does not answer does not block the paired one`() {
+        FakeTv { stayConnected() }.use { living ->
+            ports["b"] = living.port
+            nearby = listOf(found("Living", "a"), found("Living", "b"), found("Bedroom", "other"))
+            val connection = connection(host = "a")
+            running(connection) {
+                connection.reaches(Phase.CONNECTED)
+                assertEquals(listOf("a", "b"), tried.toList())
+            }
+        }
+    }
+
+    @Test
+    fun `the last address is tried first, and a name twin never gets a command`() {
+        val twinMessages = AtomicInteger()
+        FakeTv(TestIdentity.phone) {
+            greet()
+            while (true) {
+                read(RemoteMessage.ADAPTER)
+                twinMessages.incrementAndGet()
+            }
+        }.use { twin ->
+            ports += mapOf("a" to twin.port, "b" to closedPort)
+            nearby = listOf(found("Living", "a"), found("Living", "b"))
+            val connection = connection(host = "b")
+            running(connection) {
+                withTimeout(5.seconds) { while (tried.size < 5) delay(5) }
+                repeat(20) {
+                    assertFalse(connection.send { sendKey(3) })
+                    delay(5)
+                }
+                assertEquals("b", tried.first())
+                assertTrue("a" in tried)
+                assertEquals(0, twinMessages.get())
+            }
+        }
+    }
+
+    @Test
+    fun `a name twin that answers the search first does not end the search for the paired one`() {
+        FakeTv(TestIdentity.phone) { stayConnected() }.use { twin ->
+            FakeTv { stayConnected() }.use { living ->
+                ports += mapOf("a" to twin.port, "b" to living.port)
+                nearby = listOf(found("Living", "a"))
+                val connection = connection(host = "a", retryDelay = { 500.milliseconds })
+                running(connection) {
+                    withTimeout(5.seconds) { while (tried.isEmpty()) delay(5) }
+                    delay(200)
+                    nearby = listOf(found("Living", "a"), found("Living", "b"))
+                    connection.retryNow()
+                    connection.reaches(Phase.CONNECTED)
                 }
             }
         }

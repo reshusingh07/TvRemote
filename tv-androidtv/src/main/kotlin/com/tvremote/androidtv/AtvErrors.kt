@@ -8,4 +8,5 @@ sealed class AtvException(message: String, cause: Throwable? = null) : IOExcepti
     class PairingRejected(status: Int) : AtvException("The TV rejected pairing (status $status)")
     class NotPaired(cause: Throwable) : AtvException("The TV does not accept this phone", cause)
     class IdentityChanged(cause: Throwable) : AtvException("The TV's identity changed since pairing", cause)
+    class NotReady : AtvException("The TV never said it is ready")
 }
