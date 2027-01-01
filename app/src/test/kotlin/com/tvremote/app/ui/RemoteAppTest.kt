@@ -9,14 +9,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.tvremote.androidtv.AtvStatus
@@ -31,9 +37,11 @@ import com.tvremote.app.Saved
 import com.tvremote.app.Voice
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
@@ -63,7 +71,16 @@ class RemoteAppTest {
             }
         }
     }
-    private val viewModel by lazy { RemoteViewModel(ApplicationProvider.getApplicationContext<Application>()) }
+    private var keysReplaced = 0
+    private val viewModel by lazy {
+        RemoteViewModel(
+            ApplicationProvider.getApplicationContext<Application>(),
+            replaceIdentity = {
+                keysReplaced++
+                awaitCancellation()
+            },
+        )
+    }
 
     private fun showApp(first: RemoteState, isAllowed: Boolean = true, isDenied: Boolean = false) {
         state = first
@@ -77,7 +94,7 @@ class RemoteAppTest {
     private fun assertShows(text: String) = rule.onNodeWithText(text).assertExists()
 
     private fun tapIcon(label: String) {
-        rule.onNodeWithContentDescription(label).performScrollTo().performClick()
+        rule.onNodeWithContentDescription(label).scrollThere().performClick()
         rule.waitForIdle()
     }
 
@@ -117,7 +134,7 @@ class RemoteAppTest {
     @Test
     fun `welcome asks for the permission`() {
         showApp(noTvs, isAllowed = false)
-        rule.onNodeWithText("Find my TV").performScrollTo().performClick()
+        rule.onNodeWithText("Find my TV").scrollThere().performClick()
         rule.waitForIdle()
         assertEquals(1, asked)
     }
@@ -172,6 +189,21 @@ class RemoteAppTest {
     }
 
     @Test
+    fun `a new phone key is only made after asking`() {
+        showApp(paired.copy(hasPhoneKeyFailed = true))
+        assertShows("Retry")
+        rule.onNodeWithText("Create a new key").scrollThere().performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.waitForIdle()
+        assertEquals(0, keysReplaced)
+
+        rule.onNodeWithText("Create a new key").performClick()
+        assertShows("You’ll need to pair with every TV again. Your TVs stay in the list.")
+        rule.onNode(hasText("Create a new key") and hasAnyAncestor(isDialog())).performClick()
+        rule.waitUntil { keysReplaced == 1 }
+    }
+
+    @Test
     fun `after a refusal only Settings can help`() {
         showApp(noTvs, isAllowed = false, isDenied = true)
         assertShows("Open Settings")
@@ -190,10 +222,23 @@ class RemoteAppTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h400dp-port-xhdpi")
+    fun `the address being typed stays when a TV is found meanwhile`() {
+        showApp(noTvs.copy(isChoosingTv = true))
+        rule.mainClock.advanceTimeBy(9_000)
+        rule.onNode(hasSetTextAction()).scrollThere().performTextInput("192.168.1")
+        state = state.copy(nearby = listOf(nearby))
+        rule.waitForIdle()
+        assertShows("Bedroom")
+        rule.onNode(hasSetTextAction()).assertIsFocused().assertIsDisplayed()
+        assertShows("192.168.1")
+    }
+
+    @Test
     fun `the address can also be typed when only another TV is found`() {
         showApp(noTvs.copy(isChoosingTv = true, nearby = listOf(nearby)))
         rule.onNodeWithText("IP address").assertDoesNotExist()
-        rule.onNodeWithText("My TV isn’t here").performScrollTo().performClick()
+        rule.onNodeWithText("My TV isn’t here").scrollThere().performClick()
         assertShows("IP address")
         assertShows("Bedroom")
     }

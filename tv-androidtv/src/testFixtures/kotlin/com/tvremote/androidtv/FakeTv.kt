@@ -14,6 +14,7 @@ import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -82,7 +83,11 @@ fun FakeTv.Peer.greet() {
     write(RemoteMessage.ADAPTER, RemoteMessage(remote_start = RemoteStart(started = true)))
 }
 
-class TestIdentity private constructor(name: String) {
+/** The code a TV holding both keys would display. */
+fun codeFor(phone: RSAPublicKey, tv: RSAPublicKey): String =
+    (0..255).map { "%02XA1B2".format(it) }.single { pairingSecret(phone, tv, it) != null }
+
+class TestIdentity private constructor(name: String, key: List<String> = listOf("-keyalg", "RSA", "-keysize", "2048")) {
     private val password = "password".toCharArray()
     private val store: KeyStore
 
@@ -91,7 +96,7 @@ class TestIdentity private constructor(name: String) {
         val file = File(directory, "$name.p12")
         val keytool = File(System.getProperty("java.home"), "bin/keytool").path
         val process = ProcessBuilder(
-            keytool, "-genkeypair", "-alias", "key", "-keyalg", "RSA", "-keysize", "2048", "-dname", "CN=$name",
+            keytool, "-genkeypair", "-alias", "key", *key.toTypedArray(), "-dname", "CN=$name",
             "-storetype", "PKCS12", "-keystore", file.path, "-storepass", String(password),
         ).redirectErrorStream(true).redirectOutput(File(directory, "log")).start()
         check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { File(directory, "log").readText() }
@@ -109,5 +114,8 @@ class TestIdentity private constructor(name: String) {
     companion object {
         val tv by lazy { TestIdentity("tv") }
         val phone by lazy { TestIdentity("phone") }
+
+        /** Pairing codes are only defined for RSA keys. */
+        val tvWithoutRsa by lazy { TestIdentity("tv", listOf("-keyalg", "EC", "-groupname", "secp256r1")) }
     }
 }

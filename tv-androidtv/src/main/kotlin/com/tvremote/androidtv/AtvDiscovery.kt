@@ -26,8 +26,8 @@ fun discoverAndroidTvs(context: Context, onAnswer: (String) -> Unit = {}): Flow<
     val multicastLock = context.applicationContext.getSystemService(WifiManager::class.java)
         .createMulticastLock("tv-discovery").apply { acquire() }
 
-    val found = linkedMapOf<String, DiscoveredTv>()
-    var answering = emptyMap<String, String>()
+    val found = linkedMapOf<String, List<DiscoveredTv>>()
+    var answering = emptyMap<String, List<String>>()
     val waiting = ArrayDeque<NsdServiceInfo>()
     var resolving = false
     val lock = Any()
@@ -47,13 +47,13 @@ fun discoverAndroidTvs(context: Context, onAnswer: (String) -> Unit = {}): Flow<
         }
         @Suppress("DEPRECATION")
         nsd.resolveService(next, object : NsdManager.ResolveListener {
-            override fun onServiceResolved(info: NsdServiceInfo) = done(info.toTv())
-            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = done(null)
+            override fun onServiceResolved(info: NsdServiceInfo) = done(info.toTvs())
+            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = done(emptyList())
 
-            private fun done(tv: DiscoveredTv?) {
+            private fun done(tvs: List<DiscoveredTv>) {
                 report {
                     resolving = false
-                    if (tv != null) found[tv.name] = tv
+                    if (tvs.isNotEmpty()) found[tvs.first().name] = tvs
                 }
                 resolveNext()
             }
@@ -88,20 +88,27 @@ fun discoverAndroidTvs(context: Context, onAnswer: (String) -> Unit = {}): Flow<
     }
 }.distinctUntilChanged()
 
-/** Android's result also knows the network, but a TV that just answered from another address has moved. */
-internal fun mergeTvs(found: Map<String, DiscoveredTv>, answering: Map<String, String>): List<DiscoveredTv> =
-    (found.keys + answering.keys).map { name ->
-        val host = answering[name]
-        found[name]?.takeIf { host == null || it.host == host } ?: DiscoveredTv(name, checkNotNull(host), null)
+/**
+ * Android's result also knows the network, but a name that just answered from other addresses has moved.
+ * IPv6 only counts when there is nothing else, because the same TV answers from both.
+ */
+internal fun mergeTvs(found: Map<String, List<DiscoveredTv>>, answering: Map<String, List<String>>): List<DiscoveredTv> =
+    (found.keys + answering.keys).flatMap { name ->
+        val known = found[name].orEmpty()
+        val (ipv6, ipv4) = answering[name].orEmpty().partition { ':' in it }
+        val hosts = ipv4.ifEmpty { if (known.isEmpty()) ipv6.take(1) else return@flatMap known }
+        hosts.map { host -> known.find { it.host == host } ?: DiscoveredTv(name, host, null) }
     }
 
-private fun NsdServiceInfo.toTv(): DiscoveredTv? {
+/** TVs with the same name can come as one service with all their addresses. */
+private fun NsdServiceInfo.toTvs(): List<DiscoveredTv> {
     val addresses = if (Build.VERSION.SDK_INT >= 34) {
         hostAddresses
     } else {
         @Suppress("DEPRECATION")
         listOfNotNull(host)
     }
-    val address = addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull() ?: return null
-    return DiscoveredTv(serviceName, address.hostAddress ?: return null, if (Build.VERSION.SDK_INT >= 33) network else null)
+    return addresses.filter { it is Inet4Address }.ifEmpty { addresses.take(1) }
+        .mapNotNull { it.hostAddress }
+        .map { DiscoveredTv(serviceName, it, if (Build.VERSION.SDK_INT >= 33) network else null) }
 }

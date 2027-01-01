@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -35,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.painterResource
@@ -79,6 +81,39 @@ internal fun WelcomeScreen(isDenied: Boolean, onFindTv: () -> Unit, onOpenSettin
             }
         }
     }
+}
+
+/** Asks before [onReplace], because every TV has to be paired again after it. */
+@Composable
+internal fun PhoneKeyScreen(onRetry: () -> Unit, onReplace: () -> Unit) {
+    var isAsking by rememberSaveable { mutableStateOf(false) }
+    ScreenColumn {
+        Spacer(Modifier.height(RemoteDimens.largeGap))
+        Text(stringResource(R.string.phone_key_title), style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.phone_key_body), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+        WideButton(stringResource(R.string.action_retry), onRetry, Modifier.padding(top = RemoteDimens.gap))
+        SecondaryButton(stringResource(R.string.action_new_key), { isAsking = true })
+    }
+    if (isAsking) {
+        NewKeyDialog(
+            onReplace = {
+                isAsking = false
+                onReplace()
+            },
+            onDismiss = { isAsking = false },
+        )
+    }
+}
+
+@Composable
+private fun NewKeyDialog(onReplace: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.new_key_title)) },
+        text = { Text(stringResource(R.string.new_key_body)) },
+        confirmButton = { TextButton(onReplace) { Text(stringResource(R.string.action_new_key)) } },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }
 
 @Composable
@@ -140,7 +175,7 @@ internal fun WideButton(
 }
 
 @Composable
-private fun SetupButton(text: String, onClick: () -> Unit, isEnabled: Boolean = true) {
+internal fun SetupButton(text: String, onClick: () -> Unit, isEnabled: Boolean = true) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         WideButton(text, onClick, Modifier.fillMaxWidth(SETUP_BUTTON_WIDTH), isEnabled, RemoteDimens.setupButtonHeight)
     }
@@ -193,7 +228,8 @@ internal fun ChooseTvScreen(
         if (!isEmpty) PairOnceLine()
         if (wantsHelp || isEmpty) {
             if (!isEmpty) Text(stringResource(R.string.choose_help), color = muted, style = body)
-            AddressForm(isEnabled = pairingWith == null, onConnectAddress)
+            // From then on it stays, also when a TV is found.
+            AddressForm(isEnabled = pairingWith == null, onUsed = { wantsHelp = true }, onConnectAddress)
         } else {
             TextButton(
                 { wantsHelp = true },
@@ -205,12 +241,12 @@ internal fun ChooseTvScreen(
 }
 
 @Composable
-private fun AddressForm(isEnabled: Boolean, onConnect: (String) -> Unit) {
+private fun AddressForm(isEnabled: Boolean, onUsed: () -> Unit, onConnect: (String) -> Unit) {
     var address by rememberSaveable { mutableStateOf("") }
     OutlinedTextField(
         address,
         { address = it },
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onUsed() },
         label = { Text(stringResource(R.string.choose_address_label)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -274,6 +310,14 @@ private fun WelcomePreview() = RemoteTheme { WelcomeScreen(isDenied = false, onF
 @Preview
 @Composable
 private fun WelcomeDeniedPreview() = RemoteTheme { WelcomeScreen(isDenied = true, onFindTv = {}, onOpenSettings = {}) }
+
+@Preview
+@Composable
+private fun PhoneKeyPreview() = RemoteTheme { PhoneKeyScreen(onRetry = {}, onReplace = {}) }
+
+@Preview
+@Composable
+private fun NewKeyPreview() = RemoteTheme { NewKeyDialog(onReplace = {}, onDismiss = {}) }
 
 @Preview
 @Composable

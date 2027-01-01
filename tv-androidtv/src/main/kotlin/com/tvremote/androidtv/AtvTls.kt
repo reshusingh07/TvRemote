@@ -37,12 +37,21 @@ internal fun X509Certificate.keyFingerprint(): String =
 
 internal fun AtvAddress.openPlain(): Socket = socketFactory.createSocket()
 
-/** [expectedKey] is null only while pairing, where the code on the screen proves the TV's key instead. */
-internal fun Socket.startTls(address: AtvAddress, port: Int, identity: ClientIdentity, expectedKey: String?): SSLSocket {
+/**
+ * [expectedKey] is null only while pairing, where the code on the screen proves the TV's key instead.
+ * [onVerified] is called during the handshake, once the other side has shown the expected key.
+ */
+internal fun Socket.startTls(
+    address: AtvAddress,
+    port: Int,
+    identity: ClientIdentity,
+    expectedKey: String?,
+    onVerified: () -> Unit = {},
+): SSLSocket {
     tcpNoDelay = true
     connect(InetSocketAddress(address.host, port), CONNECT_TIMEOUT_MS)
     val context = SSLContext.getInstance("TLS")
-    context.init(arrayOf(SingleKeyManager(identity)), arrayOf(PinnedTrustManager(expectedKey)), null)
+    context.init(arrayOf(SingleKeyManager(identity)), arrayOf(PinnedTrustManager(expectedKey, onVerified)), null)
     return context.socketFactory.createSocket(this, address.host, port, true) as SSLSocket
 }
 
@@ -61,7 +70,10 @@ internal fun Socket.closeWhenUnacknowledged(limit: Duration) {
 internal fun Throwable.causedByWrongKey(): Boolean =
     generateSequence(this) { it.cause }.any { it is WrongKeyException }
 
-/** Only a certificate alert means the TV refused this phone. A handshake cut short is also an SSLException, but can be retried. */
+/**
+ * Only a certificate alert means the TV refused this phone. A handshake cut short is also an SSLException, but can be retried.
+ * Anyone at the TV's address can send an alert, so it only counts once the TV's key was verified.
+ */
 internal fun Throwable.isRefusalByTv(): Boolean =
     generateSequence(this) { it.cause }.any { it is SSLException && CERTIFICATE_ALERT.containsMatchIn(it.message.orEmpty()) }
 
@@ -71,9 +83,10 @@ private const val CONNECT_TIMEOUT_MS = 4_000
 private const val ALIAS = "client"
 private val CERTIFICATE_ALERT = Regex("alert.*(certificate|unknown_ca|access_denied)", RegexOption.IGNORE_CASE)
 
-private class PinnedTrustManager(private val expectedKey: String?) : X509TrustManager {
+private class PinnedTrustManager(private val expectedKey: String?, private val onVerified: () -> Unit) : X509TrustManager {
     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
         if (expectedKey != null && chain.first().keyFingerprint() != expectedKey) throw WrongKeyException()
+        onVerified()
     }
 
     override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String): Unit =

@@ -142,8 +142,14 @@ private fun AddRow(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun RenameDialog(tv: SavedTv, onRename: (String) -> Unit, onDismiss: () -> Unit, isNameTaken: Boolean = false) {
+internal fun RenameDialog(tv: SavedTv, tvs: List<SavedTv>, onRename: (String) -> Unit, onDismiss: () -> Unit, isNameTaken: Boolean = false) {
     var name by rememberSaveable { mutableStateOf(tv.title) }
+    val isDuplicate = tvs.hasTwin(tv.copy(label = name.trim()))
+    val hint = when {
+        isDuplicate -> R.string.name_duplicate
+        isNameTaken -> R.string.name_taken_hint
+        else -> R.string.rename_hint
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isNameTaken) stringResource(R.string.name_taken_title) else stringResource(R.string.action_rename_tv, tv.title)) },
@@ -152,11 +158,12 @@ internal fun RenameDialog(tv: SavedTv, onRename: (String) -> Unit, onDismiss: ()
                 name,
                 { name = it },
                 label = { Text(stringResource(R.string.rename_label)) },
-                supportingText = { Text(stringResource(if (isNameTaken) R.string.name_taken_hint else R.string.rename_hint, tv.name)) },
+                supportingText = { Text(stringResource(hint, tv.name)) },
+                isError = isDuplicate,
                 singleLine = true,
             )
         },
-        confirmButton = { TextButton({ onRename(name) }) { Text(stringResource(R.string.action_save)) } },
+        confirmButton = { TextButton({ onRename(name) }, enabled = !isDuplicate) { Text(stringResource(R.string.action_save)) } },
         dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
@@ -205,11 +212,15 @@ private fun TvsSheetPreview() = SheetPreview {
 
 @Preview
 @Composable
-private fun RenameDialogPreview() = RemoteTheme { RenameDialog(previewTv, {}, {}) }
+private fun RenameDialogPreview() = RemoteTheme { RenameDialog(previewTv, listOf(previewTv), {}, {}) }
 
 @Preview
 @Composable
-private fun NameTakenDialogPreview() = RemoteTheme { RenameDialog(SavedTv("b", "R3G", "192.168.1.21"), {}, {}, isNameTaken = true) }
+private fun NameDuplicateDialogPreview() = RemoteTheme { RenameDialog(previewTv, listOf(previewTv, SavedTv("b", "Living Room", "192.168.1.21")), {}, {}) }
+
+@Preview
+@Composable
+private fun NameTakenDialogPreview() = RemoteTheme { RenameDialog(SavedTv("b", "R3G", "192.168.1.21", label = "R3G (2)"), listOf(previewTv), {}, {}, isNameTaken = true) }
 
 @Preview
 @Composable

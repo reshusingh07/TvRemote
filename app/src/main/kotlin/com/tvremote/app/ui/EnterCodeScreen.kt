@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -79,7 +80,7 @@ private val shakes = keyframes {
     -0.5f at 190
 }
 
-internal enum class CodeStatus { TYPING, CHECKING, WRONG }
+internal enum class CodeStatus { TYPING, CHECKING, WRONG, EXPIRED }
 
 /** The TV shows 0-9 and A-F, so anything else is a slip. */
 internal fun cleanCode(typed: String) = typed.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(PAIRING_CODE_LENGTH)
@@ -89,7 +90,9 @@ internal fun cleanCode(typed: String) = typed.uppercase().filter { it in '0'..'9
 internal fun EnterCodeScreen(
     tvName: String,
     wrongCodes: Int,
+    isExpired: Boolean,
     onCode: (String) -> Unit,
+    onNewCode: () -> Unit,
     onCancel: () -> Unit,
     code: TextFieldState = rememberTextFieldState(),
 ) {
@@ -99,7 +102,7 @@ internal fun EnterCodeScreen(
     val latestWrongCodes by rememberUpdatedState(wrongCodes)
     var sent by remember { mutableStateOf<String?>(null) }
     var wrongCodesBefore by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(isExpired) { if (isExpired) code.clearText() else focus.requestFocus() }
     LaunchedEffect(code) {
         snapshotFlow { code.text.toString() }.filter { it.length == PAIRING_CODE_LENGTH }.collect {
             wrongCodesBefore = latestWrongCodes
@@ -114,6 +117,7 @@ internal fun EnterCodeScreen(
         }
     }
     val status = when {
+        isExpired -> CodeStatus.EXPIRED
         code.text.toString() != sent -> CodeStatus.TYPING
         wrongCodes > wrongCodesBefore -> CodeStatus.WRONG
         else -> CodeStatus.CHECKING
@@ -122,20 +126,31 @@ internal fun EnterCodeScreen(
         tvName,
         code,
         status,
+        onNewCode,
         onCancel,
         Modifier.graphicsLayer { translationX = shake.value * RemoteDimens.shake.toPx() }.focusRequester(focus),
     )
 }
 
 @Composable
-private fun EnterCodeContent(tvName: String, code: TextFieldState, status: CodeStatus, onCancel: () -> Unit, modifier: Modifier) {
+private fun EnterCodeContent(
+    tvName: String,
+    code: TextFieldState,
+    status: CodeStatus,
+    onNewCode: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     ScreenColumn {
         BackKey(onCancel)
         Text(stringResource(R.string.code_title), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.code_body, tvName), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        CodeField(code, status, modifier.padding(top = RemoteDimens.gap))
+        if (status != CodeStatus.EXPIRED) {
+            Text(stringResource(R.string.code_body, tvName), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            CodeField(code, status, modifier.padding(top = RemoteDimens.gap))
+        }
         CodeMessage(status)
+        if (status == CodeStatus.EXPIRED) SetupButton(stringResource(R.string.action_new_code), onNewCode)
     }
 }
 
@@ -236,8 +251,8 @@ private fun CodeMessage(status: CodeStatus) {
                 CircularProgressIndicator(Modifier.size(RemoteDimens.messageIcon), strokeWidth = RemoteDimens.circleEdge)
                 Text(stringResource(R.string.code_checking), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
-            CodeStatus.WRONG -> Text(
-                stringResource(R.string.code_wrong),
+            CodeStatus.WRONG, CodeStatus.EXPIRED -> Text(
+                stringResource(if (shown == CodeStatus.WRONG) R.string.code_wrong else R.string.code_expired),
                 Modifier.heightIn(min = RemoteDimens.messageHeight).wrapContentHeight(),
                 color = colors.error,
                 style = MaterialTheme.typography.bodyMedium,
@@ -247,7 +262,7 @@ private fun CodeMessage(status: CodeStatus) {
 }
 
 @Composable
-private fun EnterCodePreview(code: String, status: CodeStatus) = RemoteTheme { EnterCodeContent("Living Room", TextFieldState(code), status, onCancel = {}, Modifier) }
+private fun EnterCodePreview(code: String, status: CodeStatus) = RemoteTheme { EnterCodeContent("Living Room", TextFieldState(code), status, {}, {}, Modifier) }
 
 @Preview
 @Composable
@@ -264,3 +279,7 @@ private fun EnterCodeCheckingPreview() = EnterCodePreview("89C853", CodeStatus.C
 @Preview
 @Composable
 private fun EnterCodeWrongPreview() = EnterCodePreview("89C853", CodeStatus.WRONG)
+
+@Preview
+@Composable
+private fun EnterCodeExpiredPreview() = EnterCodePreview("", CodeStatus.EXPIRED)

@@ -18,7 +18,7 @@ class SavedTvStoreTest {
     private val directory = Files.createTempDirectory("tvremote").toFile()
     private val file = File(directory, "saved_tvs.pb")
     private val living = SavedTv("key-1", "R3G", "10.0.0.1")
-    private val bedroom = SavedTv("key-2", "R3G", "10.0.0.2")
+    private val bedroom = SavedTv("key-2", "Bedroom", "10.0.0.2")
 
     @AfterTest
     fun cleanUp() {
@@ -37,7 +37,7 @@ class SavedTvStoreTest {
     }
 
     @Test
-    fun `TVs survive a restart in the order they were added, even with the same name`() {
+    fun `TVs survive a restart in the order they were added`() {
         afterStart {
             save(living)
             save(bedroom)
@@ -79,6 +79,35 @@ class SavedTvStoreTest {
         assertEquals(living.name to "10.0.0.9", renamed.name to renamed.host)
         afterStart { rename(living.key, "") }
         assertEquals("R3G", afterStart { saved.first() }.tvs.single().title)
+    }
+
+    @Test
+    fun `two TVs never have the same name`() {
+        val twin = bedroom.copy(name = "r3g")
+        afterStart {
+            save(living)
+            save(twin)
+            save(bedroom.copy(key = "key-3", name = "R3G"))
+        }
+        assertEquals(listOf("R3G", "r3g (2)", "R3G (3)"), afterStart { saved.first() }.tvs.map { it.title })
+        afterStart {
+            rename(twin.key, "R3G")
+            rename(twin.key, "")
+            save(twin.copy(host = "10.0.0.9"))
+        }
+        assertEquals("r3g (2)" to "10.0.0.9", afterStart { saved.first() }.tvs[1].run { title to host })
+        afterStart { rename(twin.key, "Left TV") }
+        assertEquals("Left TV", afterStart { saved.first() }.tvs[1].title)
+    }
+
+    @Test
+    fun `a replaced TV gives its name and nothing else to the new one`() {
+        afterStart {
+            save(living)
+            save(bedroom)
+            save(living.copy(key = "key-3"), replacedKey = living.key)
+        }
+        assertEquals(listOf(bedroom, living.copy(key = "key-3")), afterStart { saved.first() }.tvs)
     }
 
     @Test

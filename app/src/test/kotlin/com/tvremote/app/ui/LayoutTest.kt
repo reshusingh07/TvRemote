@@ -168,7 +168,7 @@ class LayoutTest {
     fun `a small phone with the largest text reaches every key below the touchpad`() {
         showRemote(fontScale = 2f) { PadMode.SWIPE }
         for (label in listOf("Back", "Voice search", "Mute", "Volume down", "Volume up")) {
-            rule.onNodeWithContentDescription(label).performScrollTo().assertIsDisplayed()
+            rule.onNodeWithContentDescription(label).scrollThere().assertIsDisplayed()
         }
         assertTouchTargets()
     }

@@ -9,12 +9,20 @@ import java.io.Closeable
 import java.io.IOException
 import java.math.BigInteger
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLSocket
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString.Companion.toByteString
 
 const val PAIRING_CODE_LENGTH = 6
@@ -30,10 +38,18 @@ class AtvPairing(
     @Volatile
     private var tls: SSLSocket? = null
 
-    suspend fun start(clientName: String): Unit = withContext(Dispatchers.IO) {
+    private val isAnswerDue = AtomicBoolean()
+    private val answers = Channel<OuterMessage>(Channel.CONFLATED)
+    private var listening: Job? = null
+
+    /** Returns the TV's key when it is one of [knownKeys]. The TV then shows no code. */
+    suspend fun start(clientName: String, knownKeys: Set<String> = emptySet()): String? = withContext(Dispatchers.IO) {
         val socket = plain.startTls(address, port, identity, expectedKey = null).also { tls = it }
         socket.soTimeout = REPLY_TIMEOUT_MS
         socket.startHandshake()
+        socket.tvCertificate().keyFingerprint().let { if (it in knownKeys) return@withContext it }
+        // The code is a checksum over both RSA keys, so without one the TV should not even show it.
+        if (socket.tvCertificate().publicKey !is RSAPublicKey) throw IOException("The TV's key is not an RSA key")
 
         val hexCode = Options.Encoding(Options.Encoding.EncodingType.ENCODING_TYPE_HEXADECIMAL, PAIRING_CODE_LENGTH)
         socket.exchange(message(pairing_request = PairingRequest(SERVICE_NAME, clientName)))
@@ -41,6 +57,28 @@ class AtvPairing(
             message(options = Options(input_encodings = listOf(hexCode), preferred_role = Options.RoleType.ROLE_TYPE_INPUT)),
         )
         socket.exchange(message(configuration = Configuration(hexCode, Options.RoleType.ROLE_TYPE_INPUT)))
+        socket.soTimeout = CODE_TIMEOUT_MS
+        listening = CoroutineScope(Dispatchers.IO).launch { listen(socket) }
+        null
+    }
+
+    /** Once [start] made the TV show a code: returns when that code is of no more use, also after [close]. */
+    suspend fun awaitEnd() {
+        listening?.join()
+    }
+
+    /** The only reader while the TV shows its code. Ends with the connection. */
+    private fun listen(socket: SSLSocket) {
+        try {
+            while (true) {
+                val message = socket.inputStream.readMessage(OuterMessage.ADAPTER)
+                // Unasked, a TV only says that the pairing was cancelled there or took too long.
+                if (!isAnswerDue.getAndSet(false)) throw AtvException.PairingRejected(message.status.value)
+                answers.trySend(message)
+            }
+        } catch (e: IOException) {
+            answers.close(e)
+        }
     }
 
     /**
@@ -49,13 +87,16 @@ class AtvPairing(
      */
     suspend fun finish(code: String): String = withContext(Dispatchers.IO) {
         val socket = tls ?: throw IOException("Pairing was not started")
-        val tvCertificate = socket.session.peerCertificates.first() as X509Certificate
+        val tvCertificate = socket.tvCertificate()
         val secret = pairingSecret(
             identity.certificate.publicKey as RSAPublicKey,
             tvCertificate.publicKey as RSAPublicKey,
             code,
         ) ?: throw AtvException.WrongCode()
-        socket.exchange(message(secret = Secret(secret.toByteString())))
+        isAnswerDue.set(true)
+        socket.outputStream.writeMessage(OuterMessage.ADAPTER, message(secret = Secret(secret.toByteString())))
+        val answer = withTimeoutOrNull(REPLY_TIMEOUT_MS.milliseconds) { answers.receive() }
+        (answer ?: throw SocketTimeoutException("The TV did not answer the code")).requireOk()
         tvCertificate.keyFingerprint()
     }
 
@@ -63,14 +104,17 @@ class AtvPairing(
         (tls ?: plain).close()
     }
 
-    private fun SSLSocket.exchange(request: OuterMessage): OuterMessage {
+    private fun SSLSocket.tvCertificate() = session.peerCertificates.first() as X509Certificate
+
+    private fun SSLSocket.exchange(request: OuterMessage) {
         outputStream.writeMessage(OuterMessage.ADAPTER, request)
-        val reply = inputStream.readMessage(OuterMessage.ADAPTER)
-        return when (reply.status) {
-            OuterMessage.Status.STATUS_OK -> reply
-            OuterMessage.Status.STATUS_BAD_SECRET -> throw AtvException.WrongCode()
-            else -> throw AtvException.PairingRejected(reply.status.value)
-        }
+        inputStream.readMessage(OuterMessage.ADAPTER).requireOk()
+    }
+
+    private fun OuterMessage.requireOk() = when (status) {
+        OuterMessage.Status.STATUS_OK -> Unit
+        OuterMessage.Status.STATUS_BAD_SECRET -> throw AtvException.WrongCode()
+        else -> throw AtvException.PairingRejected(status.value)
     }
 
     private fun message(
@@ -90,6 +134,9 @@ class AtvPairing(
     private companion object {
         const val SERVICE_NAME = "atvremote"
         const val REPLY_TIMEOUT_MS = 10_000
+
+        /** For a TV that loses power and can no longer say that the pairing is over. */
+        const val CODE_TIMEOUT_MS = 600_000
     }
 }
 

@@ -1,12 +1,15 @@
 package com.tvremote.app.ui
 
 import android.view.KeyEvent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -37,21 +40,22 @@ class KeyboardScreenTest {
 
     private fun show(firstText: String = "") {
         box = box.copy(text = firstText)
-        rule.setContent {
-            RemoteTheme {
-                KeyboardScreen(
-                    tvName = "TV",
-                    connection = ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = true, textBox = box)),
-                    padMode = PadMode.SWIPE,
-                    actions = RemoteActions(),
-                    box = box,
-                    onType = { send(it) },
-                    onKey = { send(if (it == KeyEvent.KEYCODE_DEL) "<" else "key $it") },
-                    onNavigate = { isNavigating = true },
-                )
-            }
-        }
+        rule.setContent { Screen() }
         rule.waitForIdle()
+    }
+
+    @Composable
+    private fun Screen() = RemoteTheme {
+        KeyboardScreen(
+            tvName = "TV",
+            connection = ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, poweredOn = true, textBox = box)),
+            padMode = PadMode.SWIPE,
+            actions = RemoteActions(),
+            box = box,
+            onType = { send(it) },
+            onKey = { send(if (it == KeyEvent.KEYCODE_DEL) "<" else "key $it") },
+            onNavigate = { isNavigating = true },
+        )
     }
 
     private fun send(what: String): Boolean {
@@ -72,8 +76,13 @@ class KeyboardScreenTest {
 
     private fun assertText(expected: String) = field.assertTextEquals(expected, includeEditableText = true)
 
-    private fun waitForReport() {
-        rule.mainClock.advanceTimeBy(600)
+    private fun waitForReport(millis: Long = 600) {
+        rule.mainClock.advanceTimeBy(millis)
+        rule.waitForIdle()
+    }
+
+    private fun tvMovesTo(field: Int, label: String, text: String = "") {
+        box = TextBox(box.counter + 1, label, text, field)
         rule.waitForIdle()
     }
 
@@ -140,6 +149,93 @@ class KeyboardScreenTest {
         waitForReport()
         assertSent()
         assertText("a")
+    }
+
+    @Test
+    fun `a late report of older text does not repeat or remove letters`() {
+        show()
+        field.performTextInput("l")
+        assertSent("l")
+        field.performTextInput("ofi")
+        waitForReport()
+        assertSent("ofi")
+        tvReports("l")
+        waitForReport()
+        assertSent()
+        assertText("lofi")
+        tvReports("lofi")
+        field.performTextInput("!")
+        assertSent("!")
+        assertText("lofi!")
+    }
+
+    @Test
+    fun `a TV that reports gets more time than one that never did`() {
+        show()
+        field.performTextInput("l")
+        tvReports("l")
+        assertSent("l")
+        field.performTextInput("o")
+        assertSent("o")
+        field.performTextInput("fi")
+        waitForReport(1_500)
+        assertSent()
+        tvReports("lo")
+        assertSent("fi")
+    }
+
+    @Test
+    fun `a TV that stops reporting does not block typing`() {
+        show()
+        field.performTextInput("l")
+        tvReports("l")
+        assertSent("l")
+        field.performTextInput("o")
+        assertSent("o")
+        field.performTextInput("fi")
+        waitForReport(2_100)
+        assertSent("fi")
+    }
+
+    @Test
+    fun `waiting letters are not typed into the next field`() {
+        show()
+        field.performTextInput("m")
+        assertSent("m")
+        field.performTextInput("e@x")
+        tvMovesTo(field = 2, label = "Search")
+        waitForReport(3_000)
+        assertSent()
+        field.assertIsFocused()
+        field.performTextInput("secret")
+        assertSent("secret")
+        assertText("secret")
+    }
+
+    @Test
+    fun `another label alone is also another field`() {
+        show()
+        field.performTextInput("m")
+        assertSent("m")
+        field.performTextInput("e@x")
+        tvMovesTo(field = 0, label = "Password")
+        waitForReport(3_000)
+        assertSent()
+    }
+
+    @Test
+    fun `old text does not come back after the phone closed the app meanwhile`() {
+        val restoration = StateRestorationTester(rule)
+        box = box.copy(text = "old search")
+        restoration.setContent {
+            Screen()
+            DisposableEffect(Unit) { onDispose { box = TextBox(counter = 9, label = "Search", text = "new") } }
+        }
+        rule.waitForIdle()
+        restoration.emulateSavedInstanceStateRestore()
+        waitForReport(3_000)
+        assertText("new")
+        assertSent()
     }
 
     @Test

@@ -16,7 +16,13 @@ import kotlinx.coroutines.withContext
 
 private const val SERVICE = "_androidtvremote2._tcp.local"
 private const val MDNS_PORT = 5353
+private const val TYPE_A = 1
 private const val TYPE_PTR = 12
+private const val TYPE_SRV = 33
+
+/** Priority, weight and port, which come before the name. */
+private const val SRV_NUMBERS_BYTES = 6
+private const val IPV4_BYTES = 4
 private const val CLASS_IN = 1
 private const val FIRST_WAIT_MS = 1_000L
 private const val MAX_WAIT_MS = 10_000L
@@ -26,33 +32,29 @@ private const val MAX_PACKET_BYTES = 9_000
 
 /**
  * Asks the local network for TVs without Android's search service, which can stay silent after a hotspot restart.
- * Reports TV name to address after every round.
+ * Reports every address a TV name answers from, because several TVs can have the same name.
  */
 internal suspend fun searchDirectly(
     onAnswer: (String) -> Unit,
-    onRound: (Map<String, String>) -> Unit,
+    onRound: (Map<String, List<String>>) -> Unit,
 ): Nothing = withContext(Dispatchers.IO) {
-    val hosts = mutableMapOf<String, String>()
-    val missedRounds = mutableMapOf<String, Int>()
+    val missedRounds = linkedMapOf<Pair<String, String>, Int>()
+    fun report() = onRound(missedRounds.keys.groupBy({ it.first }, { it.second }))
     var wait = FIRST_WAIT_MS
     while (true) {
-        hosts.keys.forEach { missedRounds.merge(it, 1, Int::plus) }
+        missedRounds.entries.forEach { it.setValue(it.value + 1) }
         try {
             askOnce(wait) { announcement, host ->
-                if (announcement.leaving) {
-                    hosts -= announcement.name
-                } else {
-                    missedRounds[announcement.name] = 0
-                    hosts[announcement.name] = host
-                }
-                onRound(hosts.toMap())
+                val answer = announcement.name to host
+                if (announcement.leaving) missedRounds -= answer else missedRounds[answer] = 0
+                report()
                 if (!announcement.leaving) onAnswer(announcement.name)
             }
         } catch (e: IOException) {
             delay(wait)
         }
-        hosts.keys.removeAll { missedRounds.getValue(it) >= MAX_MISSED_ROUNDS }
-        onRound(hosts.toMap())
+        missedRounds.values.removeAll { it >= MAX_MISSED_ROUNDS }
+        report()
         // shortcut: asks every 10 s for as long as it runs, back off further if battery use matters
         wait = (wait * 2).coerceAtMost(MAX_WAIT_MS)
     }
@@ -87,14 +89,17 @@ private suspend fun askOnce(listenMs: Long, onAnswer: (Announcement, String) -> 
             } catch (e: SocketTimeoutException) {
                 continue
             }
-            // shortcut: trusts the sender's address, read the A record if a router relays answers between networks
-            val host = packet.address.hostAddress ?: continue
-            parseAnnouncements(packet.data.copyOf(packet.length)).forEach { onAnswer(it, host) }
+            val sender = packet.address.hostAddress ?: continue
+            parseAnnouncements(packet.data.copyOf(packet.length)).forEach { onAnswer(it, it.hostOr(sender)) }
         }
     }
 }
 
-internal data class Announcement(val name: String, val leaving: Boolean)
+/** [hosts] are the addresses the TV gives for itself. */
+internal data class Announcement(val name: String, val leaving: Boolean, val hosts: List<String> = emptyList())
+
+/** A router that passes answers on between networks is the sender of them, but not the TV. */
+internal fun Announcement.hostOr(sender: String): String = if (sender in hosts) sender else hosts.firstOrNull() ?: sender
 
 internal fun mdnsQuery(): ByteArray = ByteArrayOutputStream().apply {
     write(byteArrayOf(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0))
@@ -119,23 +124,45 @@ internal fun parseAnnouncements(packet: ByteArray): List<Announcement> = try {
             buffer.readName()
             buffer.int
         }
-        List(records) { buffer.readAnnouncement() }.filterNotNull()
+        val read = List(records) { buffer.readRecord() }
+        val targets = read.filterIsInstance<Target>()
+        val addresses = read.filterIsInstance<Address>()
+        read.filterIsInstance<Pointer>().map { tv ->
+            val target = targets.find { it.owner.equals(tv.instance, ignoreCase = true) }?.host
+            Announcement(tv.name, tv.leaving, addresses.filter { it.owner.equals(target, ignoreCase = true) }.map { it.host })
+        }
     }
 } catch (e: RuntimeException) {
     emptyList()
 }
 
-private fun ByteBuffer.readAnnouncement(): Announcement? {
-    val owner = readName()
+private sealed interface Record
+private class Pointer(val name: String, val instance: String, val leaving: Boolean) : Record
+private class Target(val owner: String, val host: String) : Record
+private class Address(val owner: String, val host: String) : Record
+
+/** Null for records that do not matter here. */
+private fun ByteBuffer.readRecord(): Record? {
+    val owner = readName().joinToString(".")
     val type = unsignedShort()
     short
     val secondsToLive = int
     val end = unsignedShort() + position()
-    val isTv = type == TYPE_PTR && owner.joinToString(".").equals(SERVICE, ignoreCase = true)
-    val name = if (isTv) readName().first() else null
+    val record = when {
+        type == TYPE_PTR && owner.equals(SERVICE, ignoreCase = true) ->
+            readName().let { Pointer(it.first(), it.joinToString("."), leaving = secondsToLive == 0) }
+        type == TYPE_SRV -> {
+            position(position() + SRV_NUMBERS_BYTES)
+            Target(owner, readName().joinToString("."))
+        }
+        type == TYPE_A -> InetAddress.getByAddress(ByteArray(IPV4_BYTES).also(::get)).takeIf { it.isUsable() }?.hostAddress?.let { Address(owner, it) }
+        else -> null
+    }
     position(end)
-    return name?.let { Announcement(it, leaving = secondsToLive == 0) }
+    return record
 }
+
+private fun InetAddress.isUsable() = !isAnyLocalAddress && !isLoopbackAddress && !isLinkLocalAddress && !isMulticastAddress
 
 /** Names may end in a pointer to an earlier name. Pointers must go backwards, so a hostile packet cannot loop. */
 private fun ByteBuffer.readName(): List<String> {

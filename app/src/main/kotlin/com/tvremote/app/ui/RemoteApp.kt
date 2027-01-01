@@ -58,6 +58,7 @@ internal fun RemoteApp(
             onFindTv = onAskPermission,
             onOpenSettings = onOpenSettings,
         )
+        Screen.PHONE_KEY -> PhoneKeyScreen(onRetry = viewModel::retryPhoneKey, onReplace = viewModel::replacePhoneKey)
         Screen.CHOOSE_TV -> {
             val hasRemote = state.current != null
             BackHandler(enabled = hasRemote || state.pairingWith != null, onBack = viewModel::stopChoosing)
@@ -82,7 +83,9 @@ internal fun RemoteApp(
             EnterCodeScreen(
                 tvName = state.pairingWith?.name.orEmpty(),
                 wrongCodes = state.wrongCodes,
+                isExpired = state.hasCodeExpired,
                 onCode = viewModel::submitCode,
+                onNewCode = viewModel::requestNewCode,
                 onCancel = viewModel::cancelPairing,
             )
         }
@@ -236,6 +239,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     saved.tvs.find { it.key == renaming }?.let { tv ->
         RenameDialog(
             tv,
+            saved.tvs,
             onRename = {
                 viewModel.rename(tv, it)
                 renaming = null
@@ -246,6 +250,7 @@ private fun Remote(state: RemoteState, saved: Saved, viewModel: RemoteViewModel,
     saved.tvs.find { it.key == state.needsName }?.let { tv ->
         RenameDialog(
             tv,
+            saved.tvs,
             onRename = {
                 viewModel.rename(tv, it)
                 viewModel.stopNaming()

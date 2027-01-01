@@ -6,13 +6,18 @@ import android.view.KeyEvent
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.tvremote.androidtv.AtvAddress
+import com.tvremote.androidtv.AtvPairing
 import com.tvremote.androidtv.AtvSession
+import com.tvremote.androidtv.DiscoveredTv
 import com.tvremote.androidtv.FakeTv
 import com.tvremote.androidtv.Phase
 import com.tvremote.androidtv.SavedTv
 import com.tvremote.androidtv.TestIdentity
+import com.tvremote.androidtv.codeFor
 import com.tvremote.androidtv.greet
+import com.tvremote.androidtv.proto.OuterMessage
 import com.tvremote.androidtv.proto.RemoteMessage
+import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -43,9 +48,14 @@ class TwoTvsTest {
         while (true) read(RemoteMessage.ADAPTER).remote_key_inject?.let { keys += it.key_code }
     }
 
-    private fun startApp() = RemoteViewModel(application) { tv, location ->
-        AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, tv.key, ports.getValue(location.host))
-    }.also { viewModel ->
+    private fun startApp(pairingTv: FakeTv? = null) = RemoteViewModel(
+        application,
+        loadIdentity = { TestIdentity.phone.client },
+        openSession = { tv, location ->
+            AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, tv.key, ports.getValue(location.host))
+        },
+        openPairing = pairingTv?.let { { _ -> AtvPairing(AtvAddress("127.0.0.1"), TestIdentity.phone.client, it.port) } },
+    ).also { viewModel ->
         viewModels += viewModel
         waitFor("the saved TVs") { viewModel.state.value.saved != null }
     }
@@ -158,5 +168,61 @@ class TwoTvsTest {
         waitFor("forgetting") { app.state.value.saved?.tvs?.size == 1 }
         assertEquals(Phase.IDLE, app.state.value.connection.phase)
         refusing.close()
+    }
+
+    /** Agrees to everything, which is enough to get to the code. */
+    private fun pairingTv(identity: TestIdentity) = FakeTv(identity) {
+        while (true) {
+            read(OuterMessage.ADAPTER)
+            write(OuterMessage.ADAPTER, OuterMessage(protocol_version = 2, status = OuterMessage.Status.STATUS_OK))
+        }
+    }
+
+    @Test
+    fun `a paired TV with a new address connects without a code and keeps its label`() {
+        application.inStore { rename(right.key, "Kids") }
+        ports["moved"] = ports.getValue(right.host)
+        ports[right.host] = leftTv.port
+        pairingTv(TestIdentity.phone).use { pairingTv ->
+            val app = startApp(pairingTv)
+            app.chooseTv()
+            app.choose(DiscoveredTv("Right", "moved", network = null))
+            app.waitUntilConnected(right)
+            assertEquals(Screen.REMOTE, screenFor(app.state.value, isAllowed = true))
+            assertEquals(null, app.state.value.pairingWith)
+            waitFor("the new address") { app.state.value.saved?.tvs == listOf(left, right.copy(host = "moved", label = "Kids")) }
+        }
+    }
+
+    @Test
+    fun `a TV that refuses this phone shows a code, although its key is known`() {
+        FakeTv(TestIdentity.phone, acceptClient = false) { greet() }.use { refusing ->
+            pairingTv(TestIdentity.phone).use { pairingTv ->
+                ports[right.host] = refusing.port
+                val app = startApp(pairingTv)
+                app.connect(right)
+                waitFor("the refusal") { app.state.value.connection.phase == Phase.PAIR_AGAIN }
+                app.pairAgain()
+                waitFor("the code") { screenFor(app.state.value, isAllowed = true) == Screen.ENTER_CODE }
+            }
+        }
+    }
+
+    @Test
+    fun `a new TV with the name of a saved one gets a number and asks for a better name`() {
+        application.inStore {
+            forget(right.key)
+            save(left.copy(name = right.name))
+        }
+        pairingTv(TestIdentity.phone).use { pairingTv ->
+            val app = startApp(pairingTv)
+            app.choose(DiscoveredTv(right.name, right.host, network = null))
+            waitFor("the code") { app.state.value.awaitingCode }
+            val key = TestIdentity.phone.certificate.publicKey as RSAPublicKey
+            app.submitCode(codeFor(key, key))
+            app.waitUntilConnected(right)
+            assertEquals(listOf("Right", "Right (2)"), app.state.value.saved?.tvs?.map { it.title })
+            assertEquals(right.key, app.state.value.needsName)
+        }
     }
 }

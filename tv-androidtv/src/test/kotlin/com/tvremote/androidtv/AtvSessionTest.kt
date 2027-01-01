@@ -86,7 +86,7 @@ class AtvSessionTest {
             val session = session(tv)
             assertFalse(session.sendKey(19), "keys must not be queued before connecting")
             val job = launch(Dispatchers.Default) { session.run() }
-            withTimeout(5.seconds) { session.status.first { it.foregroundApp != null } }
+            withTimeout(5.seconds) { session.status.first { it.ready && it.foregroundApp != null } }
 
             assertEquals(623, nextReceived().remote_configure?.features)
             assertEquals(623, nextReceived().remote_set_active?.active)
@@ -130,9 +130,11 @@ class AtvSessionTest {
             }
             val app = RemoteAppInfo(counter = 1, label = "Search", app_package = "com.android.vending")
             val opened = RemoteTextFieldStatus(counter_field = 72, value_ = "clock", label = "Search")
-            assertBox(TextBox(72, "Search", "clock"), RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app, opened)))
+            assertBox(TextBox(72, "Search", "clock", field = 1), RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app, opened)))
             val edited = RemoteTextFieldStatus(counter_field = 74, value_ = "clocks", start = 6, end = 6, label = "Search")
-            assertBox(TextBox(74, "Search", "clocks"), RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(edited)))
+            assertBox(TextBox(74, "Search", "clocks", field = 1), RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(edited)))
+            val next = RemoteTextFieldStatus(counter_field = 75, label = "Search")
+            assertBox(TextBox(75, "Search", "", field = 2), RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app.copy(counter = 2), next)))
             val closed = RemoteAppInfo(app_package = "com.android.vending")
             assertBox(null, RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(closed)))
             assertEquals("com.android.vending", session.status.value.foregroundApp)
@@ -212,6 +214,41 @@ class AtvSessionTest {
     }
 
     @Test
+    fun `a refusal from something that did not prove to be the TV is a plain connection error`() {
+        ServerSocket(0).use { server ->
+            thread(isDaemon = true) {
+                server.accept().use {
+                    it.inputStream.read()
+                    // An unencrypted TLS alert: certificate unknown. Anyone on the network can send this.
+                    it.outputStream.write(byteArrayOf(0x15, 3, 3, 0, 2, 2, 46))
+                    Thread.sleep(300)
+                }
+            }
+            val failure = failureOf(AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, TestIdentity.tv.fingerprint, server.localPort))
+            assertTrue(assertIs<IOException>(failure).isRefusalByTv(), "$failure")
+            assertFalse(failure is AtvException, "$failure")
+        }
+    }
+
+    @Test
+    fun `keys are only accepted once the TV has settled`() = runBlocking {
+        FakeTv {
+            greet()
+            recordForever()
+        }.use { tv ->
+            val session = session(tv)
+            val job = launch(Dispatchers.Default) { session.run() }
+            withTimeout(5.seconds) { session.status.first { it.poweredOn == true } }
+            val started = System.nanoTime()
+            assertFalse(session.sendKey(19), "the TV would ignore it")
+            withTimeout(5.seconds) { session.status.first { it.ready } }
+            assertTrue(System.nanoTime() - started > 100_000_000, "the TV got no time")
+            assertTrue(session.sendKey(19))
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
     fun `a dropped connection is a plain connection error`() {
         FakeTv { greet() }.use {
             val failure = failureOf(session(it))
@@ -231,6 +268,44 @@ class AtvSessionTest {
             val session = AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, key, it.port, silenceLimit = limit)
             assertIs<SocketTimeoutException>(failureOf(session))
             assertTrue(assertNotNull(session.silence) >= limit)
+        }
+    }
+
+    private fun assertNeverReady(tvPort: Int) {
+        val key = TestIdentity.tv.fingerprint
+        val session = AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, key, tvPort, readyLimit = 500.milliseconds)
+        assertIs<AtvException.NotReady>(failureOf(session))
+    }
+
+    @Test
+    fun `a TV that pings but never gets ready is given up on`() {
+        FakeTv {
+            while (true) {
+                send(RemoteMessage(remote_ping_request = RemotePingRequest(val1 = 1)))
+                read(RemoteMessage.ADAPTER)
+                Thread.sleep(50)
+            }
+        }.use { assertNeverReady(it.port) }
+    }
+
+    @Test
+    fun `a TV that never finishes the handshake is given up on`() {
+        ServerSocket(0).use { assertNeverReady(it.localPort) }
+    }
+
+    @Test
+    fun `a TV that got ready stays connected after the limit`() = runBlocking {
+        FakeTv {
+            greet()
+            recordForever()
+        }.use { tv ->
+            val limit = 2.seconds
+            val session = AtvSession(AtvAddress("127.0.0.1"), TestIdentity.phone.client, TestIdentity.tv.fingerprint, tv.port, readyLimit = limit)
+            val job = launch(Dispatchers.Default) { session.run() }
+            withTimeout(5.seconds) { session.status.first { it.ready } }
+            delay(limit + 500.milliseconds)
+            assertTrue(session.status.value.ready)
+            job.cancelAndJoin()
         }
     }
 

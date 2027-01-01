@@ -11,7 +11,6 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import com.tvremote.androidtv.AtvStatus
 import com.tvremote.androidtv.ConnectionState
@@ -40,6 +39,8 @@ class RemoteTouchTest {
     private var isShown by mutableStateOf(true)
     private var padMode by mutableStateOf(PadMode.ARROWS)
 
+    private val holds = mutableListOf<Pair<Int, Boolean>>()
+
     private fun showRemote(phase: Phase = Phase.CONNECTED, poweredOn: Boolean = true, features: Int = 623, voice: Voice = Voice.OFF) = rule.setContent {
         if (isShown) RemoteTheme {
             RemoteScreen(
@@ -54,6 +55,7 @@ class RemoteTouchTest {
                         if (tvListens) presses += Press(code, isRepeat)
                         tvListens
                     },
+                    onHold = { code, isHeld -> holds.add(code to isHeld) },
                 ),
             )
         }
@@ -93,7 +95,7 @@ class RemoteTouchTest {
 
     private fun tapEveryKey(keys: Map<String, Int> = this.keys) {
         keys.keys.forEach { label ->
-            key(label).also { if (label != "Power") it.performScrollTo() }.performClick()
+            key(label).also { if (label != "Power") it.scrollThere() }.performClick()
         }
         rule.waitForIdle()
         assertEquals(keys.values.map { Press(it) }, presses)
@@ -127,7 +129,7 @@ class RemoteTouchTest {
     @Test
     fun `the microphone asks for voice and sends no key`() {
         showRemote()
-        key("Voice search").performScrollTo().performClick()
+        key("Voice search").scrollThere().performClick()
         rule.waitForIdle()
         assertEquals(1, voiceTaps)
         assertEquals(emptyList(), presses)
@@ -137,7 +139,7 @@ class RemoteTouchTest {
     fun `every key works while the microphone is on`() {
         showRemote(voice = Voice.LISTENING)
         tapEveryKey()
-        key("Voice search").performScrollTo().performClick()
+        key("Voice search").scrollThere().performClick()
         rule.waitForIdle()
         assertEquals(1, voiceTaps)
     }
@@ -203,13 +205,52 @@ class RemoteTouchTest {
     @Test
     fun `holding any other key is one press, sent when the finger lifts`() {
         showRemote()
-        for (label in listOf("OK", "Back", "Home", "Mute", "Power")) {
+        for (label in listOf("Back", "Home", "Mute", "Power")) {
             presses.clear()
             key(label).hold(2_000)
             assertEquals(emptyList(), presses, label)
             key(label).performTouchInput { up() }
             rule.waitForIdle()
             assertEquals(1, presses.size, label)
+        }
+    }
+
+    @Test
+    fun `holding OK holds it on the TV until the finger lifts, and is no press`() {
+        showRemote()
+        key("OK").hold(1_500)
+        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_CENTER to true), holds)
+        key("OK").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_CENTER to true, KeyEvent.KEYCODE_DPAD_CENTER to false), holds)
+        assertNoMorePresses()
+        assertEquals(emptyList(), presses)
+    }
+
+    @Test
+    fun `a held OK is released when the remote goes away`() {
+        showRemote()
+        key("OK").hold(1_500)
+        isShown = false
+        rule.waitForIdle()
+        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_CENTER to true, KeyEvent.KEYCODE_DPAD_CENTER to false), holds)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h731dp-port-xhdpi")
+    fun `a finger that slides up or down on a key still presses it`() {
+        showRemote()
+        for (label in listOf("Up", "OK", "Back", "Home", "Mute", "Volume up", "Power")) {
+            for (way in listOf(-1, 1)) {
+                presses.clear()
+                key(label).performTouchInput {
+                    down(center)
+                    moveBy(Offset(0f, way * viewConfiguration.touchSlop * 1.1f))
+                    up()
+                }
+                rule.waitForIdle()
+                assertEquals(1, presses.size, "$label, $way")
+            }
         }
     }
 

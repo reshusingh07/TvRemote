@@ -20,6 +20,7 @@ import com.tvremote.androidtv.TvConnection
 import com.tvremote.androidtv.discoverAndroidTvs
 import com.tvremote.androidtv.loadKeystoreIdentity
 import com.tvremote.androidtv.networkArrivals
+import com.tvremote.androidtv.replaceKeystoreIdentity
 import java.io.IOException
 import javax.net.SocketFactory
 import kotlinx.coroutines.CancellationException
@@ -78,10 +79,14 @@ internal data class RemoteState(
     val awaitingCode: Boolean = false,
     /** Counted, so that a second wrong code can be told from the first. */
     val wrongCodes: Int = 0,
+    /** The TV ended the pairing before it got its code. */
+    val hasCodeExpired: Boolean = false,
     val pairingFailed: Boolean = false,
-    /** Key of a TV that was just paired and is called the same as another one. */
+    /** Key of a TV that was just paired and got a number, because another one has its name. */
     val needsName: String? = null,
     val currentKey: String? = null,
+    /** The phone's own key, without which no TV can be paired or used. */
+    val hasPhoneKeyFailed: Boolean = false,
     val connection: ConnectionState = ConnectionState(),
     val voice: Voice = Voice.OFF,
 ) {
@@ -89,21 +94,34 @@ internal data class RemoteState(
         get() = saved?.run { tvs.find { it.key == currentKey } ?: tvs.find { it.key == lastUsed } ?: tvs.firstOrNull() }
 }
 
-internal enum class Screen { WELCOME, CHOOSE_TV, ENTER_CODE, REMOTE }
+internal enum class Screen { WELCOME, PHONE_KEY, CHOOSE_TV, ENTER_CODE, REMOTE }
 
 /** Null while the storage is still being read, so that Welcome does not flash by on every start. */
 internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
     state.saved == null -> null
     !isAllowed -> Screen.WELCOME
+    state.hasPhoneKeyFailed -> Screen.PHONE_KEY
     state.awaitingCode -> Screen.ENTER_CODE
     state.isChoosingTv || state.saved.tvs.isEmpty() -> Screen.CHOOSE_TV
     else -> Screen.REMOTE
 }
 
-/** [openSession] replaces the real connection, null uses the TV's address and the phone's identity. */
+/** After a reset the TV may have a new address, so the search result comes first. Of several, none is guessed. */
+internal fun RemoteState.locationToPairAgain(tv: SavedTv): DiscoveredTv {
+    val named = nearby.filter { it.name == tv.name }
+    return named.find { it.host == tv.host } ?: named.singleOrNull() ?: DiscoveredTv(tv.name, tv.host, network = null)
+}
+
+/** The saved TV that [tv] is after a reset. With several of that name around, it may just as well be another one. */
+internal fun RemoteState.replacedBy(tv: DiscoveredTv): SavedTv? =
+    current?.takeIf { old -> connection.phase == Phase.IDENTITY_CHANGED && old.name == tv.name && nearby.count { it.name == tv.name } <= 1 }
+
+/** [openSession] and [openPairing] replace the real connections, null uses the TV's address and the phone's identity. */
 internal class RemoteViewModel @JvmOverloads constructor(
     application: Application,
-    loadIdentity: suspend () -> ClientIdentity = ::loadKeystoreIdentity,
+    private val loadIdentity: suspend (mayCreate: Boolean) -> ClientIdentity = ::loadKeystoreIdentity,
+    private val replaceIdentity: suspend () -> ClientIdentity = ::replaceKeystoreIdentity,
+    private val openPairing: ((tv: DiscoveredTv) -> AtvPairing)? = null,
     private val openSession: ((tv: SavedTv, location: DiscoveredTv) -> AtvSession)? = null,
 ) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(RemoteState())
@@ -115,13 +133,13 @@ internal class RemoteViewModel @JvmOverloads constructor(
 
     private val isDebugBuild = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val store = SavedTvStore(application.savedTvFile)
-    private val identity = viewModelScope.async(Dispatchers.IO) {
-        val start = SystemClock.elapsedRealtime()
-        loadIdentity().also { log("Identity ready in ${SystemClock.elapsedRealtime() - start} ms") }
-    }
+    private var identity = loadingIdentity(::savedIdentity)
 
     private var openedAt = 0L
     private var running: Job? = null
+
+    /** A pairing can still end after the user has left the app. */
+    private var hasLeft = false
     private var connecting: Job? = null
 
     @Volatile
@@ -140,9 +158,35 @@ internal class RemoteViewModel @JvmOverloads constructor(
         }
     }
 
+    /** The one the paired TVs know. Without any, a new one costs nothing. */
+    private suspend fun savedIdentity() = loadIdentity(_state.first { it.saved != null }.saved?.tvs.isNullOrEmpty())
+
+    private fun loadingIdentity(load: suspend () -> ClientIdentity) = viewModelScope.async(Dispatchers.IO) {
+        val start = SystemClock.elapsedRealtime()
+        try {
+            load().also { log("Identity ready in ${SystemClock.elapsedRealtime() - start} ms") }
+        } catch (e: AtvException.NoPhoneKey) {
+            log("No identity: ${e.describe()}")
+            _state.update { it.copy(hasPhoneKeyFailed = true) }
+            throw e
+        }
+    }
+
+    fun retryPhoneKey() = reloadIdentity(::savedIdentity)
+
+    /** Every TV has to be paired again afterwards, so only after asking the user. */
+    fun replacePhoneKey() = reloadIdentity(replaceIdentity)
+
+    private fun reloadIdentity(load: suspend () -> ClientIdentity) {
+        _state.update { it.copy(hasPhoneKeyFailed = false) }
+        identity = loadingIdentity(load)
+        _state.value.current?.let(::connect)
+    }
+
     /** Connects to the last used TV. Only runs while the app is open, to save battery. */
     fun start() {
         if (running?.isActive == true) return
+        hasLeft = false
         openedAt = SystemClock.elapsedRealtime()
         running = viewModelScope.launch {
             launch {
@@ -162,6 +206,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
     }
 
     fun stop() {
+        hasLeft = true
         running?.cancel()
         hangUp()
     }
@@ -200,7 +245,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
     }
 
     private fun retryIfWaitingFor(name: String) {
-        connection?.takeIf { it.tv.name == name }?.retryNow()
+        connection?.takeIf { it.tv.name == name }?.seen()
     }
 
     fun connect(tv: SavedTv) {
@@ -208,6 +253,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
         viewModelScope.launch { store("remember ${tv.name}") { use(tv.key) } }
         val previous = connecting
         hangUp()
+        if (hasLeft) return _state.update { it.copy(currentKey = tv.key, connection = ConnectionState()) }
         // Right away, or leaving the app now would bring back the old TV.
         _state.update { it.copy(currentKey = tv.key, connection = ConnectionState(Phase.CONNECTING)) }
         connecting = viewModelScope.launch {
@@ -265,6 +311,8 @@ internal class RemoteViewModel @JvmOverloads constructor(
         }
         try {
             next.run()
+        } catch (e: AtvException.NoPhoneKey) {
+            log("Cannot connect without an identity")
         } finally {
             watcher.cancel()
             connection = null
@@ -304,15 +352,16 @@ internal class RemoteViewModel @JvmOverloads constructor(
         }
     }
 
-    /** After a reset the TV may have a new address, so the search result comes first. */
     fun pairAgain() {
         val tv = _state.value.current ?: return
-        val named = _state.value.nearby.filter { it.name == tv.name }
-        pair(named.find { it.host == tv.host } ?: named.firstOrNull() ?: DiscoveredTv(tv.name, tv.host, network = null))
+        pair(_state.value.locationToPairAgain(tv))
     }
 
     private fun pair(tv: DiscoveredTv) {
         if (_state.value.pairingWith != null) return
+        // A TV that no longer accepts this phone needs a new code, even though its key is known.
+        val refusing = _state.value.takeIf { it.connection.phase == Phase.PAIR_AGAIN }?.current?.key
+        val known = _state.value.saved?.tvs.orEmpty().filter { it.key != refusing }.associateBy { it.key }
         hangUp()
         _state.update { it.copy(pairingWith = tv, pairingFailed = false) }
         viewModelScope.launch {
@@ -320,18 +369,39 @@ internal class RemoteViewModel @JvmOverloads constructor(
             try {
                 val identity = identity.await()
                 if (_state.value.pairingWith !== tv) return@launch
-                attempt = AtvPairing(tv.address(), identity)
+                attempt = openPairing?.invoke(tv) ?: AtvPairing(tv.address(), identity)
                 pairing = attempt
-                attempt.start("TV Remote PoC")
+                val moved = known[attempt.start("TV Remote PoC", known.keys)]?.copy(host = tv.host)
                 if (pairing !== attempt) return@launch
+                if (moved != null) {
+                    log("Already paired with ${moved.name}, now at ${moved.host}")
+                    store("save the TV address") { save(moved) }
+                    if (pairing !== attempt) return@launch
+                    _state.update { it.copy(isChoosingTv = false) }
+                    return@launch connect(moved)
+                }
                 log("The TV is showing a code")
                 _state.update { it.copy(awaitingCode = true) }
+                attempt.awaitEnd()
+                // The TV also hangs up after the right code.
+                checking?.join()
+                if (pairing !== attempt) return@launch
+                log("The TV ended the pairing")
+                _state.update { it.copy(hasCodeExpired = true) }
             } catch (e: IOException) {
                 // Closing the socket is how a pairing is cancelled, so that is not a failure to report.
                 if (pairing !== attempt) return@launch
                 log("Pairing failed to start: ${e.describe()}")
                 failPairing()
             }
+        }
+    }
+
+    fun requestNewCode() {
+        val tv = _state.value.pairingWith ?: return
+        viewModelScope.launch {
+            closePairing()
+            pair(tv)
         }
     }
 
@@ -346,19 +416,18 @@ internal class RemoteViewModel @JvmOverloads constructor(
         checking = viewModelScope.launch {
             // One at a time, because the answers do not say which code they are for.
             previous?.join()
-            if (pairing !== attempt) return@launch
+            if (pairing !== attempt || _state.value.hasCodeExpired) return@launch
             log("Sending code")
             try {
-                val replaced = _state.value.takeIf { it.connection.phase == Phase.IDENTITY_CHANGED }
-                    ?.current?.takeIf { it.name == tv.name }
+                val replaced = _state.value.replacedBy(tv)
                 val paired = SavedTv(attempt.finish(code), tv.name, tv.host, replaced?.label.orEmpty())
-                store.save(paired)
+                val wanted = _state.value.saved?.tvs?.find { it.key == paired.key } ?: paired
+                store.save(paired, replaced?.key)
                 log("Paired with ${tv.name}")
-                if (replaced != null && replaced.key != paired.key) store.forget(replaced.key)
                 val saved = store.saved.first()
-                val twin = saved.tvs.find { it.key == paired.key }?.takeIf(saved.tvs::hasTwin)
+                val isNumbered = saved.tvs.any { it.key == paired.key && it.label != wanted.label }
                 closePairing {
-                    copy(saved = saved, currentKey = paired.key, connection = ConnectionState(), isChoosingTv = false, needsName = twin?.key)
+                    copy(saved = saved, currentKey = paired.key, connection = ConnectionState(), isChoosingTv = false, needsName = paired.key.takeIf { isNumbered })
                 }
                 connect(paired)
             } catch (e: AtvException.WrongCode) {
@@ -446,7 +515,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
     private suspend fun closePairing(next: RemoteState.() -> RemoteState = { this }) {
         val old = pairing
         pairing = null
-        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCodes = 0).next() }
+        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCodes = 0, hasCodeExpired = false).next() }
         withContext(Dispatchers.IO) { old?.close() }
     }
 
