@@ -37,6 +37,14 @@ class ScreensTest {
     }
 
     @Test
+    fun `a broken phone key comes before everything that needs it, but after the permission`() {
+        for (state in listOf(RemoteState(saved = Saved()), paired, paired.copy(isChoosingTv = true))) {
+            assertEquals(Screen.PHONE_KEY, state.copy(hasPhoneKeyFailed = true).screen())
+            assertEquals(Screen.WELCOME, state.copy(hasPhoneKeyFailed = true).screen(isAllowed = false))
+        }
+    }
+
+    @Test
     fun `the remote falls back to the last used TV when the current one is forgotten`() {
         val other = tv.copy(key = "key-2")
         assertEquals(other, RemoteState(saved = Saved(listOf(tv, other), lastUsed = other.key), currentKey = "forgotten").current)

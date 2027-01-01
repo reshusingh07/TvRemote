@@ -11,14 +11,27 @@ import javax.security.auth.x500.X500Principal
 private const val PROVIDER = "AndroidKeyStore"
 private const val ALIAS = "androidtv-client"
 
-/** Creates this phone's identity on first use. Slow the first time; call off the main thread. */
-fun loadKeystoreIdentity(): ClientIdentity {
+/**
+ * This phone's identity, which every paired TV knows. Created on first use, but only when [mayCreate]: a new one has to be
+ * paired again. Slow the first time; call off the main thread. Throws [AtvException.NoPhoneKey].
+ */
+fun loadKeystoreIdentity(mayCreate: Boolean): ClientIdentity = fromKeystore { keyStore ->
+    if (mayCreate && !keyStore.containsAlias(ALIAS)) createKey()
+}
+
+/** Every TV has to be paired again afterwards. Throws [AtvException.NoPhoneKey]. */
+fun replaceKeystoreIdentity(): ClientIdentity = fromKeystore { createKey() }
+
+private fun fromKeystore(prepare: (KeyStore) -> Unit): ClientIdentity = try {
     val keyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
-    if (!keyStore.containsAlias(ALIAS)) createKey()
-    return ClientIdentity(
-        keyStore.getKey(ALIAS, null) as PrivateKey,
-        keyStore.getCertificate(ALIAS) as X509Certificate,
+    prepare(keyStore)
+    ClientIdentity(
+        checkNotNull(keyStore.getKey(ALIAS, null)) { "No key" } as PrivateKey,
+        checkNotNull(keyStore.getCertificate(ALIAS)) { "No certificate" } as X509Certificate,
     )
+} catch (e: Exception) {
+    // Phones fail here in many ways, and several are unchecked exceptions.
+    throw AtvException.NoPhoneKey(e)
 }
 
 private fun createKey() {

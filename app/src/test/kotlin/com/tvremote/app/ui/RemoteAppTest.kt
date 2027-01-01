@@ -9,7 +9,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -30,6 +33,7 @@ import com.tvremote.app.Saved
 import com.tvremote.app.Voice
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -62,7 +66,16 @@ class RemoteAppTest {
             }
         }
     }
-    private val viewModel by lazy { RemoteViewModel(ApplicationProvider.getApplicationContext<Application>()) }
+    private var keysReplaced = 0
+    private val viewModel by lazy {
+        RemoteViewModel(
+            ApplicationProvider.getApplicationContext<Application>(),
+            replaceIdentity = {
+                keysReplaced++
+                awaitCancellation()
+            },
+        )
+    }
 
     private fun showApp(first: RemoteState, isAllowed: Boolean = true, isDenied: Boolean = false) {
         state = first
@@ -168,6 +181,21 @@ class RemoteAppTest {
         state = noTvs
         rule.waitForIdle()
         assertEquals(false, viewModel.state.value.isListOpen)
+    }
+
+    @Test
+    fun `a new phone key is only made after asking`() {
+        showApp(paired.copy(hasPhoneKeyFailed = true))
+        assertShows("Retry")
+        rule.onNodeWithText("Create a new key").scrollThere().performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.waitForIdle()
+        assertEquals(0, keysReplaced)
+
+        rule.onNodeWithText("Create a new key").performClick()
+        assertShows("You’ll need to pair with every TV again. Your TVs stay in the list.")
+        rule.onNode(hasText("Create a new key") and hasAnyAncestor(isDialog())).performClick()
+        rule.waitUntil { keysReplaced == 1 }
     }
 
     @Test

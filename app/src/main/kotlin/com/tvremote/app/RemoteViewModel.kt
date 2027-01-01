@@ -20,6 +20,7 @@ import com.tvremote.androidtv.TvConnection
 import com.tvremote.androidtv.discoverAndroidTvs
 import com.tvremote.androidtv.loadKeystoreIdentity
 import com.tvremote.androidtv.networkArrivals
+import com.tvremote.androidtv.replaceKeystoreIdentity
 import java.io.IOException
 import javax.net.SocketFactory
 import kotlinx.coroutines.CancellationException
@@ -82,6 +83,8 @@ internal data class RemoteState(
     /** Key of a TV that was just paired and is called the same as another one. */
     val needsName: String? = null,
     val currentKey: String? = null,
+    /** The phone's own key, without which no TV can be paired or used. */
+    val hasPhoneKeyFailed: Boolean = false,
     val connection: ConnectionState = ConnectionState(),
     val voice: Voice = Voice.OFF,
 ) {
@@ -89,12 +92,13 @@ internal data class RemoteState(
         get() = saved?.run { tvs.find { it.key == currentKey } ?: tvs.find { it.key == lastUsed } ?: tvs.firstOrNull() }
 }
 
-internal enum class Screen { WELCOME, CHOOSE_TV, ENTER_CODE, REMOTE }
+internal enum class Screen { WELCOME, PHONE_KEY, CHOOSE_TV, ENTER_CODE, REMOTE }
 
 /** Null while the storage is still being read, so that Welcome does not flash by on every start. */
 internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
     state.saved == null -> null
     !isAllowed -> Screen.WELCOME
+    state.hasPhoneKeyFailed -> Screen.PHONE_KEY
     state.awaitingCode -> Screen.ENTER_CODE
     state.isChoosingTv || state.saved.tvs.isEmpty() -> Screen.CHOOSE_TV
     else -> Screen.REMOTE
@@ -103,7 +107,8 @@ internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
 /** [openSession] replaces the real connection, null uses the TV's address and the phone's identity. */
 internal class RemoteViewModel @JvmOverloads constructor(
     application: Application,
-    loadIdentity: suspend () -> ClientIdentity = ::loadKeystoreIdentity,
+    private val loadIdentity: suspend (mayCreate: Boolean) -> ClientIdentity = ::loadKeystoreIdentity,
+    private val replaceIdentity: suspend () -> ClientIdentity = ::replaceKeystoreIdentity,
     private val openSession: ((tv: SavedTv, location: DiscoveredTv) -> AtvSession)? = null,
 ) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(RemoteState())
@@ -115,10 +120,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
 
     private val isDebugBuild = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val store = SavedTvStore(application.savedTvFile)
-    private val identity = viewModelScope.async(Dispatchers.IO) {
-        val start = SystemClock.elapsedRealtime()
-        loadIdentity().also { log("Identity ready in ${SystemClock.elapsedRealtime() - start} ms") }
-    }
+    private var identity = loadingIdentity(::savedIdentity)
 
     private var openedAt = 0L
     private var running: Job? = null
@@ -141,6 +143,31 @@ internal class RemoteViewModel @JvmOverloads constructor(
                 emit(Saved())
             }.collect { saved -> _state.update { it.copy(saved = saved) } }
         }
+    }
+
+    /** The one the paired TVs know. Without any, a new one costs nothing. */
+    private suspend fun savedIdentity() = loadIdentity(_state.first { it.saved != null }.saved?.tvs.isNullOrEmpty())
+
+    private fun loadingIdentity(load: suspend () -> ClientIdentity) = viewModelScope.async(Dispatchers.IO) {
+        val start = SystemClock.elapsedRealtime()
+        try {
+            load().also { log("Identity ready in ${SystemClock.elapsedRealtime() - start} ms") }
+        } catch (e: AtvException.NoPhoneKey) {
+            log("No identity: ${e.describe()}")
+            _state.update { it.copy(hasPhoneKeyFailed = true) }
+            throw e
+        }
+    }
+
+    fun retryPhoneKey() = reloadIdentity(::savedIdentity)
+
+    /** Every TV has to be paired again afterwards, so only after asking the user. */
+    fun replacePhoneKey() = reloadIdentity(replaceIdentity)
+
+    private fun reloadIdentity(load: suspend () -> ClientIdentity) {
+        _state.update { it.copy(hasPhoneKeyFailed = false) }
+        identity = loadingIdentity(load)
+        _state.value.current?.let(::connect)
     }
 
     /** Connects to the last used TV. Only runs while the app is open, to save battery. */
@@ -271,6 +298,8 @@ internal class RemoteViewModel @JvmOverloads constructor(
         }
         try {
             next.run()
+        } catch (e: AtvException.NoPhoneKey) {
+            log("Cannot connect without an identity")
         } finally {
             watcher.cancel()
             connection = null

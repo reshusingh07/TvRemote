@@ -58,6 +58,7 @@ internal fun RemoteApp(
             onFindTv = onAskPermission,
             onOpenSettings = onOpenSettings,
         )
+        Screen.PHONE_KEY -> PhoneKeyScreen(onRetry = viewModel::retryPhoneKey, onReplace = viewModel::replacePhoneKey)
         Screen.CHOOSE_TV -> {
             val hasRemote = state.current != null
             BackHandler(enabled = hasRemote || state.pairingWith != null, onBack = viewModel::stopChoosing)

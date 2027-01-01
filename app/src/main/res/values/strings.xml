@@ -54,6 +54,12 @@
     <string name="pair_once">Pair once. Then it connects by itself.</string>
     <string name="action_find_tv">Find my TV</string>
     <string name="action_open_settings">Open Settings</string>
+    <string name="phone_key_title">This phone’s pairing key doesn’t work</string>
+    <string name="phone_key_body">Android keeps the key your TVs know this phone by, and can’t use it right now. Try again. If that doesn’t help, restart your phone.</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_new_key">Create a new key</string>
+    <string name="new_key_title">Create a new key?</string>
+    <string name="new_key_body">You’ll need to pair with every TV again. Your TVs stay in the list.</string>
     <string name="choose_title">Connect your TV</string>
     <string name="choose_body">Turn on your TV and use the same Wi-Fi as this phone. Then tap it here.</string>
     <string name="choose_help">Check that the TV is on, and on the same Wi-Fi as this phone. A guest Wi-Fi or a VPN can block it. You can also type the TV’s IP address, from its network settings.</string>

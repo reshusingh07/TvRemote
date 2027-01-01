@@ -9,4 +9,5 @@ sealed class AtvException(message: String, cause: Throwable? = null) : IOExcepti
     class NotPaired(cause: Throwable) : AtvException("The TV does not accept this phone", cause)
     class IdentityChanged(cause: Throwable) : AtvException("The TV's identity changed since pairing", cause)
     class NotReady : AtvException("The TV never said it is ready")
+    class NoPhoneKey(cause: Throwable) : AtvException("This phone's pairing key cannot be used", cause)
 }
