@@ -3,6 +3,8 @@ package com.tvremote.app.ui
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -30,15 +32,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,6 +56,37 @@ import androidx.compose.ui.unit.Dp
 import com.tvremote.app.R
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+
+internal const val IDLE_MILLIS = 10_000L
+
+/** Only watches, so it cannot delay or take away a touch. A finger that rests on the screen is not idle. */
+@Composable
+private fun Modifier.onIdleChange(onChange: (isIdle: Boolean) -> Unit): Modifier {
+    var touches by remember { mutableIntStateOf(0) }
+    var isTouched by remember { mutableStateOf(false) }
+    // Not timed in pointerInput, which only starts to run at the first touch.
+    LaunchedEffect(Unit) {
+        snapshotFlow { touches to isTouched }.collectLatest { (_, isHeld) ->
+            onChange(false)
+            if (!isHeld) {
+                delay(IDLE_MILLIS)
+                onChange(true)
+            }
+        }
+    }
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            touches++
+            isTouched = true
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+            } while (event.changes.any { it.pressed })
+            isTouched = false
+        }
+    }
+}
 
 /** [content] gets at least the height of the screen, and scrolls when large text or a small phone needs more. */
 @Composable
@@ -59,12 +96,13 @@ internal fun ScreenSurface(
     content: @Composable (Modifier) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    var isIdle by remember { mutableStateOf(false) }
     Surface(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().onIdleChange { isIdle = it },
         color = if (ambient == Ambient.OFF) colors.background else AmbientColors.background,
         contentColor = colors.onBackground,
     ) {
-        if (ambient != Ambient.OFF) AmbientLight(isMoving = ambient == Ambient.MOVING)
+        if (ambient != Ambient.OFF) AmbientLight(isMoving = ambient == Ambient.MOVING && !isIdle)
         val scroll = rememberScrollState()
         Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             content(
