@@ -46,8 +46,11 @@ import okio.ByteString.Companion.toByteString
 
 data class Volume(val level: Int, val max: Int, val muted: Boolean)
 
-/** The text box that is in use on the TV. Every report has another [counter], also when the text is the same. */
-data class TextBox(val counter: Int, val label: String, val text: String)
+/**
+ * The text box that is in use on the TV. Every report has another [counter], also when the text is the same.
+ * [field] only changes when the TV moves on to another text field.
+ */
+data class TextBox(val counter: Int, val label: String, val text: String, val field: Int = 0)
 
 data class AtvStatus(
     val ready: Boolean = false,
@@ -264,7 +267,7 @@ class AtvSession(
         return null
     }
 
-    private fun RemoteTextFieldStatus.toTextBox() = TextBox(counter_field, label, value_)
+    private fun RemoteTextFieldStatus.toTextBox() = TextBox(counter_field, label, value_, textField.ime)
 
     private companion object {
         // Ping, keys, text input, voice, power state, volume, app links.

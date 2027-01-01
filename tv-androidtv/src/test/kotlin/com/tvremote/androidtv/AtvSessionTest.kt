@@ -130,9 +130,11 @@ class AtvSessionTest {
             }
             val app = RemoteAppInfo(counter = 1, label = "Search", app_package = "com.android.vending")
             val opened = RemoteTextFieldStatus(counter_field = 72, value_ = "clock", label = "Search")
-            assertBox(TextBox(72, "Search", "clock"), RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app, opened)))
+            assertBox(TextBox(72, "Search", "clock", field = 1), RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app, opened)))
             val edited = RemoteTextFieldStatus(counter_field = 74, value_ = "clocks", start = 6, end = 6, label = "Search")
-            assertBox(TextBox(74, "Search", "clocks"), RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(edited)))
+            assertBox(TextBox(74, "Search", "clocks", field = 1), RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(edited)))
+            val next = RemoteTextFieldStatus(counter_field = 75, label = "Search")
+            assertBox(TextBox(75, "Search", "", field = 2), RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app.copy(counter = 2), next)))
             val closed = RemoteAppInfo(app_package = "com.android.vending")
             assertBox(null, RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(closed)))
             assertEquals("com.android.vending", session.status.value.foregroundApp)

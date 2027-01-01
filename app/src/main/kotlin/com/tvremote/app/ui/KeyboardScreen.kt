@@ -14,7 +14,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,6 +46,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val REPORT_MILLIS = 500L
+
+/** In addition, for a TV that does report but is slow. */
+private const val SLOW_REPORT_MILLIS = 1_500L
 private const val MOST_DELETES = 32
 
 /** What is typed here shows up in [box] on the TV right away. [onType] and [onKey] return false when the TV did not get it. */
@@ -63,7 +65,8 @@ internal fun KeyboardScreen(
     tvAddress: String? = null,
 ) {
     BackHandler(onBack = onNavigate)
-    val text = rememberTextFieldState(box.text)
+    // Neither kept for another field nor saved: what was typed for one field must not end up in the next.
+    val text = remember(box.field, box.label) { TextFieldState(box.text) }
     val mirror = remember(text) { TextMirror(text) }
     val latestBox by rememberUpdatedState(box)
     val latestOnType by rememberUpdatedState(onType)
@@ -127,17 +130,31 @@ private class TextMirror(private val text: TextFieldState) {
     suspend fun run(box: () -> TextBox, onType: (String) -> Boolean, onKey: (code: Int) -> Boolean) {
         var report = box()
         var onTv = report.text
+        var hasReported = false
+        // What the TV has on the way to the last text sent. A slow one still reports these, which does not undo what was sent since.
+        val passed = mutableSetOf<String>()
         fun typed() = text.text.toString()
         fun follow() {
             if (typed() != onTv) text.setTextAndPlaceCursorAtEnd(onTv)
         }
+        suspend fun settle(expected: String) {
+            fun isBehind() = if (box() == report) hasReported else box().text != expected && box().text in passed
+            withTimeoutOrNull(SLOW_REPORT_MILLIS) { snapshotFlow(::isBehind).first { !it } }
+            // Some TV apps do not report changes.
+            onTv = expected
+            if (box() == report) return
+            report = box()
+            onTv = report.text
+            hasReported = true
+            passed.clear()
+        }
         while (true) {
             snapshotFlow { typed() != onTv || box() != report || isEntered }.first { it }
             if (box() != report) {
-                val isPhoneIdle = typed() == onTv
-                report = box()
-                onTv = report.text
-                if (isPhoneIdle) follow()
+                val before = typed()
+                val isPhoneIdle = before == onTv
+                settle(onTv)
+                if (isPhoneIdle && typed() == before) follow()
                 continue
             }
             val target = typed()
@@ -149,6 +166,7 @@ private class TextMirror(private val text: TextFieldState) {
             val kept = onTv.commonPrefixWith(target).length
             val deletes = onTv.codePointCount(kept, onTv.length).coerceAtMost(MOST_DELETES)
             val next = if (deletes > 0) onTv.take(onTv.offsetByCodePoints(onTv.length, -deletes)) else target
+            (0..deletes).mapTo(passed) { onTv.take(onTv.offsetByCodePoints(onTv.length, -it)) }
             val isSent = if (deletes > 0) (1..deletes).all { onKey(KeyEvent.KEYCODE_DEL) } else onType(target.drop(kept))
             if (!isSent) {
                 isEntered = false
@@ -156,10 +174,7 @@ private class TextMirror(private val text: TextFieldState) {
                 continue
             }
             withTimeoutOrNull(REPORT_MILLIS) { snapshotFlow(box).first { it != report && it.text == next } }
-            // Some TV apps do not report changes.
-            val isReported = box() != report
-            report = box()
-            onTv = if (isReported) report.text else next
+            settle(next)
             // The TV app has its own idea of the text, and sending it again would not end.
             if (onTv != next && typed() == target) follow()
         }
