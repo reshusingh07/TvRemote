@@ -8,15 +8,18 @@ import com.tvremote.androidtv.proto.SecretAck
 import java.io.IOException
 import java.math.BigInteger
 import java.security.interfaces.RSAPublicKey
+import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 class AtvPairingTest {
     private fun key(hexModulus: String) = object : RSAPublicKey {
@@ -109,6 +112,51 @@ class AtvPairingTest {
             },
         )
         assertEquals(false, wasAsked)
+    }
+
+    private fun FakeTv.Peer.showCode() = repeat(3) {
+        read(OuterMessage.ADAPTER)
+        write(OuterMessage.ADAPTER, OuterMessage(protocol_version = 2, status = OuterMessage.Status.STATUS_OK))
+    }
+
+    private fun assertEndsBy(end: FakeTv.Peer.() -> Unit) = runBlocking<Unit> {
+        val isOver = CountDownLatch(1)
+        FakeTv {
+            showCode()
+            isOver.await()
+            end()
+        }.use { tv ->
+            AtvPairing(AtvAddress("127.0.0.1"), TestIdentity.phone.client, tv.port).use { pairing ->
+                pairing.start("Test phone")
+                assertNull(withTimeoutOrNull(300.milliseconds) { pairing.awaitEnd() }, "the code is still good")
+                isOver.countDown()
+                withTimeout(5.seconds) { pairing.awaitEnd() }
+                assertFailsWith<IOException> { pairing.finish(codeFor(phoneKey, tvKey)) }
+            }
+        }
+    }
+
+    @Test
+    fun `notices that the TV hangs up while it shows the code`() = assertEndsBy { }
+
+    @Test
+    fun `notices that the pairing is cancelled on the TV`() = assertEndsBy {
+        write(OuterMessage.ADAPTER, OuterMessage(protocol_version = 2, status = OuterMessage.Status.STATUS_ERROR))
+        // Stays connected, so that only the message can tell.
+        runCatching { read(OuterMessage.ADAPTER) }
+    }
+
+    @Test
+    fun `closing ends the wait for the TV`() = runBlocking {
+        FakeTv {
+            showCode()
+            read(OuterMessage.ADAPTER)
+        }.use { tv ->
+            val pairing = AtvPairing(AtvAddress("127.0.0.1"), TestIdentity.phone.client, tv.port)
+            pairing.start("Test phone")
+            pairing.close()
+            withTimeout(5.seconds) { pairing.awaitEnd() }
+        }
     }
 
     @Test

@@ -73,6 +73,8 @@
     <string name="code_body">Type the 6 characters shown on %1$s.</string>
     <string name="code_checking">Checking…</string>
     <string name="code_wrong">That code doesn’t match. Try again.</string>
+    <string name="code_expired">This code has expired.</string>
+    <string name="action_new_code">Get a new code</string>
     <string name="code_label">Pairing code</string>
     <string name="action_go_back">Go back</string>
     <string name="action_cancel">Cancel</string>

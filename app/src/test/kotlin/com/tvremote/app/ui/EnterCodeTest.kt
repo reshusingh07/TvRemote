@@ -27,11 +27,13 @@ class EnterCodeTest {
     private val codes = mutableListOf<String>()
     private val typed = TextFieldState()
     private var cancels = 0
+    private var requests = 0
+    private var isExpired by mutableStateOf(false)
     private var wrongCodes by mutableStateOf(0)
     private val field get() = rule.onNodeWithContentDescription("Pairing code")
 
     private fun showScreen() = rule.setContent {
-        RemoteTheme { EnterCodeScreen("TV", wrongCodes, onCode = { codes += it }, onCancel = { cancels++ }, typed) }
+        RemoteTheme { EnterCodeScreen("TV", wrongCodes, isExpired, onCode = { codes += it }, onNewCode = { requests++ }, onCancel = { cancels++ }, typed) }
     }
 
     @Test
@@ -81,6 +83,23 @@ class EnterCodeTest {
         rule.onNodeWithText("Checking…").assertExists()
         wrongCodes = 2
         rule.onNodeWithText("That code doesn’t match. Try again.").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h300dp-port-hdpi")
+    fun `an expired code makes room for asking for a new one`() {
+        showScreen()
+        field.performTextInput("89C")
+        isExpired = true
+        rule.onNodeWithText("This code has expired.").assertIsDisplayed()
+        field.assertDoesNotExist()
+        rule.onNodeWithText("Get a new code").assertIsDisplayed().performClick()
+        assertEquals(1, requests)
+
+        isExpired = false
+        field.assertIsFocused()
+        assertEquals("", typed.text.toString())
+        assertEquals(emptyList(), codes)
     }
 
     @Test

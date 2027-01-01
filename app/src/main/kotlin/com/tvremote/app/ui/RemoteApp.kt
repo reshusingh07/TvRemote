@@ -83,7 +83,9 @@ internal fun RemoteApp(
             EnterCodeScreen(
                 tvName = state.pairingWith?.name.orEmpty(),
                 wrongCodes = state.wrongCodes,
+                isExpired = state.hasCodeExpired,
                 onCode = viewModel::submitCode,
+                onNewCode = viewModel::requestNewCode,
                 onCancel = viewModel::cancelPairing,
             )
         }

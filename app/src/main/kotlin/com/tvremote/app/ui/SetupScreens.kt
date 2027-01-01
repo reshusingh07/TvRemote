@@ -175,7 +175,7 @@ internal fun WideButton(
 }
 
 @Composable
-private fun SetupButton(text: String, onClick: () -> Unit, isEnabled: Boolean = true) {
+internal fun SetupButton(text: String, onClick: () -> Unit, isEnabled: Boolean = true) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         WideButton(text, onClick, Modifier.fillMaxWidth(SETUP_BUTTON_WIDTH), isEnabled, RemoteDimens.setupButtonHeight)
     }

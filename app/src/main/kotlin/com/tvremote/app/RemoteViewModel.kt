@@ -79,6 +79,8 @@ internal data class RemoteState(
     val awaitingCode: Boolean = false,
     /** Counted, so that a second wrong code can be told from the first. */
     val wrongCodes: Int = 0,
+    /** The TV ended the pairing before it got its code. */
+    val hasCodeExpired: Boolean = false,
     val pairingFailed: Boolean = false,
     /** Key of a TV that was just paired and got a number, because another one has its name. */
     val needsName: String? = null,
@@ -380,12 +382,26 @@ internal class RemoteViewModel @JvmOverloads constructor(
                 }
                 log("The TV is showing a code")
                 _state.update { it.copy(awaitingCode = true) }
+                attempt.awaitEnd()
+                // The TV also hangs up after the right code.
+                checking?.join()
+                if (pairing !== attempt) return@launch
+                log("The TV ended the pairing")
+                _state.update { it.copy(hasCodeExpired = true) }
             } catch (e: IOException) {
                 // Closing the socket is how a pairing is cancelled, so that is not a failure to report.
                 if (pairing !== attempt) return@launch
                 log("Pairing failed to start: ${e.describe()}")
                 failPairing()
             }
+        }
+    }
+
+    fun requestNewCode() {
+        val tv = _state.value.pairingWith ?: return
+        viewModelScope.launch {
+            closePairing()
+            pair(tv)
         }
     }
 
@@ -400,7 +416,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
         checking = viewModelScope.launch {
             // One at a time, because the answers do not say which code they are for.
             previous?.join()
-            if (pairing !== attempt) return@launch
+            if (pairing !== attempt || _state.value.hasCodeExpired) return@launch
             log("Sending code")
             try {
                 val replaced = _state.value.replacedBy(tv)
@@ -499,7 +515,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
     private suspend fun closePairing(next: RemoteState.() -> RemoteState = { this }) {
         val old = pairing
         pairing = null
-        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCodes = 0).next() }
+        _state.update { it.copy(pairingWith = null, awaitingCode = false, wrongCodes = 0, hasCodeExpired = false).next() }
         withContext(Dispatchers.IO) { old?.close() }
     }
 
