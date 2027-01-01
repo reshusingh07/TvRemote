@@ -14,15 +14,31 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+enum class TvType { ANDROID_TV, APPLE_TV }
+
 /**
  * A paired TV. [key] is its fingerprint and the only reliable identity: names repeat and addresses change.
  * [name] is how the TV announces itself, which the search relies on. [label] is the user's own name for it.
+ * [port] is 0 for an Android TV, which always uses the same one.
  */
-data class SavedTv(val key: String, val name: String, val host: String, val label: String = "") {
+data class SavedTv(
+    val key: String,
+    val name: String,
+    val host: String,
+    val label: String = "",
+    val type: TvType = TvType.ANDROID_TV,
+    val port: Int = 0,
+) {
     val title: String get() = label.ifEmpty { name }
 }
 
-data class DiscoveredTv(val name: String, val host: String, val network: Network?)
+data class DiscoveredTv(
+    val name: String,
+    val host: String,
+    val network: Network?,
+    val type: TvType = TvType.ANDROID_TV,
+    val port: Int = 0,
+)
 
 enum class Phase {
     IDLE,
@@ -63,7 +79,7 @@ class TvConnection(
     private var session: TvSession? = null
 
     /** Where the TV was last, which may be newer than [tv]. */
-    private var expected = DiscoveredTv(tv.name, tv.host, network = null)
+    private var expected = DiscoveredTv(tv.name, tv.host, network = null, tv.type, tv.port)
 
     /** Ends the current wait between two tries, for when something suggests the TV is reachable again. */
     fun retryNow() {

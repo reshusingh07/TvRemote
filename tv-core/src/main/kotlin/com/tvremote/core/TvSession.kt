@@ -42,6 +42,8 @@ interface TvSession {
 
     /** [keyCode] is one of Android's, whatever the TV is. */
     fun sendKey(keyCode: Int, action: KeyAction = KeyAction.PRESS): Boolean
+
+    /** Adds to the text box of an Android TV, but replaces everything in the one of an Apple TV. */
     fun sendText(text: String): Boolean
     suspend fun speak(sound: Flow<ByteArray>): Boolean
 }
