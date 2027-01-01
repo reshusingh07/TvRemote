@@ -114,6 +114,25 @@ class RemoteAppTest {
     }
 
     @Test
+    fun `a Fire TV has a menu key, and volume unless it said no`() {
+        val fire = tv.copy(type = TvType.FIRE_TV)
+        fun show(hasVolume: Boolean) {
+            state = withVoice.copy(
+                saved = Saved(listOf(fire)),
+                connection = ConnectionState(Phase.CONNECTED, AtvStatus(ready = true, hasVolume = hasVolume)),
+            )
+        }
+        showApp(withVoice)
+        rule.onNodeWithContentDescription("Menu").assertDoesNotExist()
+        show(hasVolume = true)
+        for (key in listOf("Power", "Back", "Home", "Menu", "Play or pause", "Volume down", "Volume up")) rule.onNodeWithContentDescription(key).assertExists()
+        for (key in listOf("Mute", "Voice search")) rule.onNodeWithContentDescription(key).assertDoesNotExist()
+        show(hasVolume = false)
+        for (key in listOf("Volume down", "Volume up")) rule.onNodeWithContentDescription(key).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Play or pause").assertExists()
+    }
+
+    @Test
     fun `of two TVs with the same name only the Apple TV is named as one`() {
         val apple = nearby.copy(host = "10.0.0.3", type = TvType.APPLE_TV, port = 49153)
         showApp(noTvs.copy(nearby = listOf(nearby, apple)))
@@ -123,6 +142,10 @@ class RemoteAppTest {
         assertShows("Type the 4 digits shown on Bedroom.")
         state = noTvs.copy(nearby = listOf(nearby, apple), failedPairing = TvType.APPLE_TV)
         rule.onNodeWithText("AirPlay and HomeKit", substring = true).assertExists()
+        val fire = nearby.copy(host = "10.0.0.4", type = TvType.FIRE_TV)
+        state = noTvs.copy(nearby = listOf(fire), failedPairing = TvType.FIRE_TV)
+        assertShows("Fire TV · Tap to connect")
+        rule.onNodeWithText("Vega OS aren’t supported", substring = true).assertExists()
     }
 
     @Test

@@ -141,6 +141,17 @@ class KeyboardScreenTest {
     }
 
     @Test
+    fun `a Fire TV gets the whole text each time, and then the Go key`() {
+        show("teh", TvType.FIRE_TV)
+        field.performTextReplacement("the")
+        assertSent("the")
+        tvReports("the")
+        field.performImeAction()
+        assertSent("key ${KeyEvent.KEYCODE_ENTER}")
+        assertEquals(false, isNavigating)
+    }
+
+    @Test
     fun `letters typed while the TV is busy follow together`() {
         show()
         field.performTextInput("l")

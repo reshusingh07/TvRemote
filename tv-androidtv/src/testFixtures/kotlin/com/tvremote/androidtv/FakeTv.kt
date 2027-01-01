@@ -5,6 +5,7 @@ import com.tvremote.androidtv.proto.RemoteConfigure
 import com.tvremote.androidtv.proto.RemoteMessage
 import com.tvremote.androidtv.proto.RemoteSetActive
 import com.tvremote.androidtv.proto.RemoteStart
+import com.tvremote.core.keyFingerprint
 import java.io.Closeable
 import java.io.File
 import java.net.ServerSocket
@@ -109,5 +110,6 @@ class TestIdentity private constructor(name: String) {
     companion object {
         val tv by lazy { TestIdentity("tv") }
         val phone by lazy { TestIdentity("phone") }
+        val fireTv by lazy { TestIdentity("firetv") }
     }
 }

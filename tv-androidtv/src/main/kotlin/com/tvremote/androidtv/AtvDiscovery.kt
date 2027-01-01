@@ -26,7 +26,7 @@ fun discoverAndroidTvs(context: Context, onAnswer: (String) -> Unit = {}): Flow<
         }
     }
 
-    launch { searchServices(context, "_androidtvremote2._tcp") { it.toTv(TvType.ANDROID_TV) }.collect { report { found = it } } }
+    launch { searchServices(context, "_androidtvremote2._tcp") { it.toTv(TvType.ANDROID_TV) }.collect { tvs -> report { found = tvs.values.associateBy { it.name } } } }
     launch { searchDirectly(onAnswer) { report { answering = it } } }
 }.distinctUntilChanged()
 

@@ -69,6 +69,7 @@ import com.tvremote.androidtv.PAIRING_CODE_LENGTH
 import com.tvremote.app.R
 import com.tvremote.appletv.APPLE_PAIRING_CODE_LENGTH
 import com.tvremote.core.TvType
+import com.tvremote.firetv.FIRE_TV_PAIRING_CODE_LENGTH
 import kotlinx.coroutines.flow.filter
 
 private const val FOCUS_MILLIS = 180
@@ -89,11 +90,14 @@ private val TvType.codeLength: Int
     get() = when (this) {
         TvType.ANDROID_TV -> PAIRING_CODE_LENGTH
         TvType.APPLE_TV -> APPLE_PAIRING_CODE_LENGTH
+        TvType.FIRE_TV -> FIRE_TV_PAIRING_CODE_LENGTH
     }
 
-/** An Android TV shows 0-9 and A-F, an Apple TV only digits, so anything else is a slip. */
+/** An Android TV shows 0-9 and A-F, the others only digits, so anything else is a slip. */
+private val TvType.hasLetters get() = this == TvType.ANDROID_TV
+
 internal fun cleanCode(typed: String, type: TvType = TvType.ANDROID_TV) =
-    typed.uppercase().filter { it in '0'..'9' || type == TvType.ANDROID_TV && it in 'A'..'F' }.take(type.codeLength)
+    typed.uppercase().filter { it in '0'..'9' || type.hasLetters && it in 'A'..'F' }.take(type.codeLength)
 
 /** Sends by itself once the code is complete. */
 @Composable
@@ -154,15 +158,14 @@ private fun EnterCodeContent(
     onCancel: () -> Unit,
     modifier: Modifier,
 ) {
-    val isApple = type == TvType.APPLE_TV
     val colors = MaterialTheme.colorScheme
     ScreenColumn {
         BackKey(onCancel)
         Text(stringResource(R.string.code_title), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(if (isApple) R.string.code_body_apple else R.string.code_body, tvName), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(if (type.hasLetters) R.string.code_body else R.string.code_body_digits, tvName), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         CodeField(code, type, status, modifier.padding(top = RemoteDimens.gap))
-        CodeMessage(status, if (isApple) R.string.code_wrong_apple else R.string.code_wrong)
-        if (isApple) Text(stringResource(R.string.code_help_apple), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        CodeMessage(status, if (type == TvType.APPLE_TV) R.string.code_wrong_apple else R.string.code_wrong)
+        type.pairingHelp?.let { Text(stringResource(it), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -180,7 +183,7 @@ private fun CodeField(code: TextFieldState, type: TvType, status: CodeStatus, mo
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Characters,
             autoCorrectEnabled = false,
-            keyboardType = if (type == TvType.APPLE_TV) KeyboardType.Number else KeyboardType.Ascii,
+            keyboardType = if (type.hasLetters) KeyboardType.Ascii else KeyboardType.Number,
         ),
         decorator = { field ->
             Box {
@@ -300,3 +303,7 @@ private fun EnterCodeAppleTvPreview() = EnterCodePreview("04", CodeStatus.TYPING
 @Preview
 @Composable
 private fun EnterCodeAppleTvWrongPreview() = EnterCodePreview("", CodeStatus.WRONG, TvType.APPLE_TV)
+
+@Preview
+@Composable
+private fun EnterCodeFireTvPreview() = EnterCodePreview("04", CodeStatus.TYPING, TvType.FIRE_TV)

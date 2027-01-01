@@ -15,6 +15,8 @@ data class AtvStatus(
     val model: String? = null,
     val poweredOn: Boolean? = null,
     val volume: Volume? = null,
+    /** False when the TV said that it cannot change the volume. */
+    val hasVolume: Boolean = true,
     val foregroundApp: String? = null,
     val textBox: TextBox? = null,
     val features: Int = 0,
@@ -43,7 +45,7 @@ interface TvSession {
     /** [keyCode] is one of Android's, whatever the TV is. */
     fun sendKey(keyCode: Int, action: KeyAction = KeyAction.PRESS): Boolean
 
-    /** Adds to the text box of an Android TV, but replaces everything in the one of an Apple TV. */
+    /** Adds to the text box of an Android TV, but replaces everything in the one of any other TV. */
     fun sendText(text: String): Boolean
     suspend fun speak(sound: Flow<ByteArray>): Boolean
 }
@@ -54,4 +56,7 @@ interface TvPairing : Closeable {
 
     /** Returns the TV's key for [SavedTv.key]. After [AtvException.WrongCode] it can be called again. */
     suspend fun finish(code: String): String
+
+    /** For [SavedTv.token], known after [finish]. */
+    val token: String get() = ""
 }

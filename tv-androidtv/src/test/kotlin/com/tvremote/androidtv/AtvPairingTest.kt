@@ -7,6 +7,7 @@ import com.tvremote.androidtv.proto.PairingRequestAck
 import com.tvremote.androidtv.proto.SecretAck
 import com.tvremote.core.AtvAddress
 import com.tvremote.core.AtvException
+import com.tvremote.core.keyFingerprint
 import java.math.BigInteger
 import java.security.interfaces.RSAPublicKey
 import kotlin.test.Test

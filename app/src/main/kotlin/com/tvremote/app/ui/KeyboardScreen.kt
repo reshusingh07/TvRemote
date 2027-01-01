@@ -66,12 +66,11 @@ internal fun KeyboardScreen(
 ) {
     BackHandler(onBack = onNavigate)
     val text = rememberTextFieldState(box.text)
-    val isApple = type == TvType.APPLE_TV
-    val mirror = remember(text) { TextMirror(text, replacesAll = isApple) }
+    val mirror = remember(text) { TextMirror(text, replacesAll = type != TvType.ANDROID_TV) }
     val latestBox by rememberUpdatedState(box)
     val latestOnType by rememberUpdatedState(onType)
     val latestOnKey by rememberUpdatedState { code: Int ->
-        if (isApple && code == KeyEvent.KEYCODE_ENTER) {
+        if (type == TvType.APPLE_TV && code == KeyEvent.KEYCODE_ENTER) {
             // It has no such key. The results are reached with the arrows.
             onNavigate()
             true

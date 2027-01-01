@@ -29,6 +29,9 @@ import com.tvremote.core.TvPairing
 import com.tvremote.core.TvSession
 import com.tvremote.core.TvType
 import com.tvremote.core.networkArrivals
+import com.tvremote.firetv.FireTvPairing
+import com.tvremote.firetv.FireTvSession
+import com.tvremote.firetv.discoverFireTvs
 import java.io.IOException
 import javax.net.SocketFactory
 import kotlinx.coroutines.CancellationException
@@ -115,11 +118,12 @@ internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
     else -> Screen.REMOTE
 }
 
-/** [openSession] replaces the real connection. Without it, or when it returns null, the app uses the TV's address and the phone's identity. */
+/** [openSession] and [openPairing] replace the real connections. Without them, or when they return null, the app uses the TV's address and the phone's identity. */
 internal class RemoteViewModel @JvmOverloads constructor(
     application: Application,
     loadIdentity: suspend () -> ClientIdentity = ::loadKeystoreIdentity,
     private val loadAppleIdentity: (Context) -> AppleTvIdentity = ::loadAppleTvIdentity,
+    private val openPairing: ((tv: DiscoveredTv) -> TvPairing?)? = null,
     private val openSession: ((tv: SavedTv, location: DiscoveredTv) -> TvSession?)? = null,
 ) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(RemoteState())
@@ -213,6 +217,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
         log("Searching")
         launch { discoverAndroidTvs(getApplication(), onAnswer = { retryIfWaitingFor(TvType.ANDROID_TV, it) }).collect { showNearby(TvType.ANDROID_TV, it) } }
         launch { discoverAppleTvs(getApplication()).collect { showNearby(TvType.APPLE_TV, it) } }
+        launch { discoverFireTvs(getApplication()).collect { showNearby(TvType.FIRE_TV, it) } }
     }
 
     /** Each search only knows the TVs of its own [type]. */
@@ -299,12 +304,14 @@ internal class RemoteViewModel @JvmOverloads constructor(
         return when (tv.type) {
             TvType.ANDROID_TV -> AtvSession(location.address(), identity.await(), tv.key, onMessage = onMessage)
             TvType.APPLE_TV -> AppleTvSession(location.address(), location.port, appleIdentity(), tv.key, CLIENT_NAME, onMessage)
+            TvType.FIRE_TV -> FireTvSession(location.address(), tv.token, tv.key, onMessage = onMessage)
         }
     }
 
     private suspend fun newPairing(tv: DiscoveredTv): TvPairing = when (tv.type) {
         TvType.ANDROID_TV -> AtvPairing(tv.address(), identity.await())
         TvType.APPLE_TV -> AppleTvPairing(tv.address(), tv.port, appleIdentity())
+        TvType.FIRE_TV -> FireTvPairing(tv.address())
     }
 
     /** Only loaded when there is an Apple TV. A failure is not remembered, because the next try may work. */
@@ -358,7 +365,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             var attempt: TvPairing? = null
             try {
-                val next = newPairing(tv)
+                val next = openPairing?.invoke(tv) ?: newPairing(tv)
                 if (_state.value.pairingWith !== tv) return@launch next.close()
                 attempt = next
                 pairing = attempt
@@ -391,7 +398,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
             try {
                 val replaced = _state.value.takeIf { it.connection.phase == Phase.IDENTITY_CHANGED }
                     ?.current?.takeIf { it.isNamedLike(tv) }
-                val paired = SavedTv(attempt.finish(code), tv.name, tv.host, replaced?.label.orEmpty(), tv.type, tv.port)
+                val paired = SavedTv(attempt.finish(code), tv.name, tv.host, replaced?.label.orEmpty(), tv.type, tv.port, attempt.token)
                 store.save(paired)
                 log("Paired with ${tv.name}")
                 if (replaced != null && replaced.key != paired.key) store.forget(replaced.key)

@@ -25,8 +25,8 @@ private val RESOLVE_LIMIT = 10.seconds
 /** Android looks up one service at a time and refuses a second one, so all searches wait for each other here. */
 private val resolving = Mutex()
 
-/** Emits what currently announces [service], by name. [toTv] returns null for devices that are not wanted. */
-fun searchServices(context: Context, service: String, toTv: (NsdServiceInfo) -> DiscoveredTv?): Flow<Map<String, DiscoveredTv>> = callbackFlow {
+/** Emits what currently announces [service], by the name of the announcement. [toTv] returns null for devices that are not wanted. */
+fun searchServices(context: Context, service: String, toTv: suspend (NsdServiceInfo) -> DiscoveredTv?): Flow<Map<String, DiscoveredTv>> = callbackFlow {
     val nsd = context.getSystemService(NsdManager::class.java)
     // Android 12 and older drop mDNS packets without this lock.
     val multicastLock = context.applicationContext.getSystemService(WifiManager::class.java)
@@ -42,7 +42,7 @@ fun searchServices(context: Context, service: String, toTv: (NsdServiceInfo) -> 
 
     val listener = object : NsdManager.DiscoveryListener {
         override fun onServiceFound(info: NsdServiceInfo) {
-            launch { nsd.resolve(info)?.let(toTv)?.let { tv -> report { found[tv.name] = tv } } }
+            launch { nsd.resolve(info)?.let { toTv(it) }?.let { tv -> report { found[info.serviceName] = tv } } }
         }
 
         override fun onServiceLost(info: NsdServiceInfo) = report { found.remove(info.serviceName) }

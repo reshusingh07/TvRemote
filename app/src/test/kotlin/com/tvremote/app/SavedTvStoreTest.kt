@@ -112,6 +112,17 @@ class SavedTvStoreTest {
     }
 
     @Test
+    fun `a Fire TV keeps its kind, and its latest token`() {
+        val fire = SavedTv("key-4", "R3G", "10.0.0.4", type = TvType.FIRE_TV, token = "old")
+        afterStart {
+            save(living)
+            save(fire)
+            save(fire.copy(token = "new"))
+        }
+        assertEquals(listOf(living, fire.copy(token = "new")), afterStart { saved.first() }.tvs)
+    }
+
+    @Test
     fun `a damaged file starts over and can be used again`() {
         afterStart { save(living) }
         val intact = file.readBytes()

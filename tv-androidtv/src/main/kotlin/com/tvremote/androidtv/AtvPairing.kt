@@ -8,6 +8,7 @@ import com.tvremote.androidtv.proto.Secret
 import com.tvremote.core.AtvAddress
 import com.tvremote.core.AtvException
 import com.tvremote.core.TvPairing
+import com.tvremote.core.keyFingerprint
 import com.tvremote.core.openPlain
 import java.io.IOException
 import java.math.BigInteger

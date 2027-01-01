@@ -19,6 +19,7 @@ import com.tvremote.core.AtvAddress
 import com.tvremote.core.AtvException
 import com.tvremote.core.TextBox
 import com.tvremote.core.Volume
+import com.tvremote.core.keyFingerprint
 import java.io.IOException
 import java.net.ServerSocket
 import java.net.SocketTimeoutException

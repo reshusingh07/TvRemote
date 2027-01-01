@@ -40,7 +40,7 @@ internal data class Saved(
 /** The search does not tell a TV's key, so this takes both: another TV may have the same name or an old address. */
 internal fun List<SavedTv>.paired(tv: DiscoveredTv): SavedTv? = find { it.isNamedLike(tv) && it.host == tv.host }
 
-/** An Apple TV and an Android TV in the same room are often called the same. */
+/** TVs of different kinds in the same room are often called the same. */
 internal fun SavedTv.isNamedLike(tv: DiscoveredTv): Boolean = type == tv.type && name == tv.name
 
 internal fun List<SavedTv>.hasTwin(tv: SavedTv): Boolean = any { it.key != tv.key && it.title == tv.title }
@@ -53,7 +53,7 @@ internal class SavedTvStore(private val file: DataStore<SavedTvList>) {
     /** Adds or updates the TV. Keeps its place and the label the user gave it. */
     suspend fun save(tv: SavedTv) {
         file.updateData { list ->
-            val new = SavedTvRecord(tv.key, tv.name, tv.host, tv.label, tv.type.toKind(), tv.port)
+            val new = SavedTvRecord(tv.key, tv.name, tv.host, tv.label, tv.type.toKind(), tv.port, tv.token)
             val isKnown = list.tvs.any { it.key == tv.key }
             list.copy(tvs = if (isKnown) list.tvs.map { if (it.key == tv.key) new.copy(label = it.label) else it } else list.tvs + new)
         }
@@ -76,11 +76,18 @@ internal class SavedTvStore(private val file: DataStore<SavedTvList>) {
     }
 }
 
-private fun SavedTvRecord.toTv() = SavedTv(key, name, host, label, if (kind == TvKind.APPLE_TV) TvType.APPLE_TV else TvType.ANDROID_TV, port)
+private fun SavedTvRecord.toTv() = SavedTv(key, name, host, label, kind.toType(), port, token)
+
+private fun TvKind.toType() = when (this) {
+    TvKind.ANDROID_TV -> TvType.ANDROID_TV
+    TvKind.APPLE_TV -> TvType.APPLE_TV
+    TvKind.FIRE_TV -> TvType.FIRE_TV
+}
 
 private fun TvType.toKind() = when (this) {
     TvType.ANDROID_TV -> TvKind.ANDROID_TV
     TvType.APPLE_TV -> TvKind.APPLE_TV
+    TvType.FIRE_TV -> TvKind.FIRE_TV
 }
 
 internal object SavedTvListSerializer : Serializer<SavedTvList> {

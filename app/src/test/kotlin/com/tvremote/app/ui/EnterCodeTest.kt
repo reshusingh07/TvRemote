@@ -105,9 +105,22 @@ class EnterCodeTest {
     }
 
     @Test
-    fun `only an Apple TV gets the help for a missing code`() {
+    fun `only the kinds of TV that need it get help for a missing code`() {
         showScreen()
-        rule.onNodeWithText("AirPlay", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("No code on the TV?", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a Fire TV has a code of 4 digits, and a wrong one can be corrected`() {
+        showScreen(TvType.FIRE_TV)
+        rule.onNodeWithText("Type the 4 digits shown on TV.").assertExists()
+        rule.onNodeWithText("Vega OS aren’t supported", substring = true).assertExists()
+        field.performTextInput("a04b27")
+        rule.waitForIdle()
+        assertEquals(listOf("0427"), codes)
+        wrongCodes = 1
+        rule.onNodeWithText("That code doesn’t match. Try again.").assertExists()
+        assertEquals("0427", typed.text.toString())
     }
 
     @Test

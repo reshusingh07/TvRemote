@@ -1,6 +1,7 @@
 package com.tvremote.app.ui
 
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -181,7 +182,7 @@ internal fun ChooseTvScreen(
         Text(stringResource(if (isEmpty) R.string.choose_none_title else R.string.choose_title), style = MaterialTheme.typography.headlineSmall)
         Text(stringResource(if (isEmpty) R.string.choose_help else R.string.choose_body), color = muted, style = body)
         if (failedPairing != null) Text(stringResource(R.string.choose_failed), color = MaterialTheme.colorScheme.error, style = body)
-        if (failedPairing == TvType.APPLE_TV) Text(stringResource(R.string.code_help_apple), color = muted, style = body)
+        failedPairing?.pairingHelp?.let { Text(stringResource(it), color = muted, style = body) }
         if (tvs.isEmpty()) SearchRings(isSearching = true, Modifier.padding(vertical = RemoteDimens.gap))
         tvs.forEach { tv ->
             val paired = saved.paired(tv)
@@ -257,9 +258,21 @@ internal fun TvRow(
     }
 }
 
-/** An Android TV is what this app expects, so only the other kind is named. */
+/** For when no code shows up, which has other reasons on every kind of TV. */
+internal val TvType.pairingHelp: Int?
+    @StringRes get() = when (this) {
+        TvType.ANDROID_TV -> null
+        TvType.APPLE_TV -> R.string.code_help_apple
+        TvType.FIRE_TV -> R.string.code_help_fire
+    }
+
+/** An Android TV is what this app expects, so only the other kinds are named. */
 @Composable
-internal fun TvType.label(detail: String) = if (this == TvType.APPLE_TV) stringResource(R.string.apple_tv_detail, detail) else detail
+internal fun TvType.label(detail: String) = when (this) {
+    TvType.ANDROID_TV -> detail
+    TvType.APPLE_TV -> stringResource(R.string.apple_tv_detail, detail)
+    TvType.FIRE_TV -> stringResource(R.string.fire_tv_detail, detail)
+}
 
 /** The address only helps to tell two TVs with the same name apart. */
 @Composable
@@ -297,3 +310,8 @@ private fun ChooseTvFailedPreview() = ChooseTvPreview(previewTvs, failedPairing 
 @Composable
 private fun ChooseAppleTvFailedPreview() =
     ChooseTvPreview(previewTvs + DiscoveredTv("Living Room", "192.168.1.30", null, TvType.APPLE_TV), failedPairing = TvType.APPLE_TV)
+
+@Preview
+@Composable
+private fun ChooseFireTvFailedPreview() =
+    ChooseTvPreview(previewTvs + DiscoveredTv("Kitchen", "192.168.1.40", null, TvType.FIRE_TV), failedPairing = TvType.FIRE_TV)
