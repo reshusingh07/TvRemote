@@ -18,6 +18,20 @@ android {
         versionCode = 1
         versionName = "0.0.1-poc"
     }
+    signingConfigs {
+        create("release") {
+            storeFile = file("release.keystore")
+            storePassword = "tvremote123"
+            keyAlias = "tvremote"
+            keyPassword = "tvremote123"
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+            optimization { enable = true }
+        }
+    }
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
