@@ -17,12 +17,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.tvremote.androidtv.AtvStatus
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.TextBox
-import com.tvremote.androidtv.Volume
 import com.tvremote.app.Voice
+import com.tvremote.core.AtvStatus
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.Phase
+import com.tvremote.core.TextBox
+import com.tvremote.core.Volume
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

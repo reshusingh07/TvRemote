@@ -38,11 +38,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
-import com.tvremote.androidtv.AtvStatus
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.TextBox
 import com.tvremote.app.R
+import com.tvremote.core.AtvStatus
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.Phase
+import com.tvremote.core.TextBox
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 

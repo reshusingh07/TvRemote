@@ -1,5 +1,6 @@
-package com.tvremote.androidtv
+package com.tvremote.core
 
+import android.net.Network
 import java.io.IOException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -20,6 +21,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class SavedTv(val key: String, val name: String, val host: String, val label: String = "") {
     val title: String get() = label.ifEmpty { name }
 }
+
+data class DiscoveredTv(val name: String, val host: String, val network: Network?)
 
 enum class Phase {
     IDLE,
@@ -46,9 +49,9 @@ data class ConnectionState(val phase: Phase = Phase.IDLE, val status: AtvStatus 
 class TvConnection(
     val tv: SavedTv,
     private val nearby: () -> List<DiscoveredTv>,
-    private val open: suspend (DiscoveredTv) -> AtvSession,
+    private val open: suspend (DiscoveredTv) -> TvSession,
     private val onConnected: suspend (DiscoveredTv) -> Unit = {},
-    private val onLost: (AtvSession, IOException) -> Unit = { _, _ -> },
+    private val onLost: (TvSession, IOException) -> Unit = { _, _ -> },
     private val retryDelay: (failures: Int) -> Duration = ::backoff,
 ) {
     private val _state = MutableStateFlow(ConnectionState())
@@ -57,7 +60,7 @@ class TvConnection(
     private val retry = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
-    private var session: AtvSession? = null
+    private var session: TvSession? = null
 
     /** Where the TV was last, which may be newer than [tv]. */
     private var expected = DiscoveredTv(tv.name, tv.host, network = null)
@@ -68,12 +71,12 @@ class TvConnection(
     }
 
     /** False when not connected. The command is dropped, but it does trigger a new try. */
-    fun send(command: AtvSession.() -> Boolean): Boolean = readySession()?.command() == true
+    fun send(command: TvSession.() -> Boolean): Boolean = readySession()?.command() == true
 
-    /** See [AtvSession.speak]. */
+    /** See [TvSession.speak]. */
     suspend fun speak(sound: Flow<ByteArray>): Boolean = readySession()?.speak(sound) == true
 
-    private fun readySession(): AtvSession? = session?.takeIf { it.status.value.ready }.also { if (it == null) retryNow() }
+    private fun readySession(): TvSession? = session?.takeIf { it.status.value.ready }.also { if (it == null) retryNow() }
 
     /** Returns only when trying again cannot help; [state] then says why. */
     suspend fun run() {
@@ -162,4 +165,4 @@ class TvConnection(
 }
 
 /** 1, 2, 4, 8, then every 15 seconds. */
-internal fun backoff(failures: Int): Duration = minOf(1.seconds * (1 shl failures.coerceAtMost(4)), 15.seconds)
+fun backoff(failures: Int): Duration = minOf(1.seconds * (1 shl failures.coerceAtMost(4)), 15.seconds)

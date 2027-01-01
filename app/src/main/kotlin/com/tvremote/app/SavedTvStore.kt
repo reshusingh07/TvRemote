@@ -8,10 +8,10 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStore
-import com.tvremote.androidtv.DiscoveredTv
-import com.tvremote.androidtv.SavedTv
 import com.tvremote.app.proto.SavedTvList
 import com.tvremote.app.proto.SavedTvRecord
+import com.tvremote.core.DiscoveredTv
+import com.tvremote.core.SavedTv
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream

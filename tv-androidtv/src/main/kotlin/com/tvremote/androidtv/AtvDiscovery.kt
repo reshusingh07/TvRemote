@@ -1,20 +1,18 @@
 package com.tvremote.androidtv
 
 import android.content.Context
-import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
+import com.tvremote.core.DiscoveredTv
 import java.net.Inet4Address
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-
-data class DiscoveredTv(val name: String, val host: String, val network: Network?)
 
 /**
  * Emits the TVs currently announcing the remote service. Stop collecting to stop searching.

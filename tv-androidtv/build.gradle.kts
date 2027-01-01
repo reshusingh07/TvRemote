@@ -25,7 +25,7 @@ wire {
 }
 
 dependencies {
-    api(libs.kotlinx.coroutines.core)
+    api(project(":tv-core"))
     implementation(libs.wire.runtime)
     testFixturesImplementation(libs.wire.runtime)
     testImplementation(libs.kotlin.test.junit)

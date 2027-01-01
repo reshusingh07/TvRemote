@@ -13,10 +13,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
-import com.tvremote.androidtv.AtvStatus
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.Phase
 import com.tvremote.app.Voice
+import com.tvremote.core.AtvStatus
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.Phase
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test

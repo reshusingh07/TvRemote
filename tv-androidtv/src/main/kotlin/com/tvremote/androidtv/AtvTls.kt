@@ -1,10 +1,6 @@
 package com.tvremote.androidtv
 
-import android.os.ParcelFileDescriptor
-import android.system.ErrnoException
-import android.system.Os
-import android.system.OsConstants
-import android.util.Log
+import com.tvremote.core.AtvAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -12,13 +8,11 @@ import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
-import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
-import kotlin.time.Duration
 
 const val REMOTE_PORT = 6466
 const val PAIRING_PORT = 6467
@@ -26,16 +20,8 @@ const val PAIRING_PORT = 6467
 /** The certificate the TV remembers this phone by. */
 class ClientIdentity(val privateKey: PrivateKey, val certificate: X509Certificate)
 
-/** [socketFactory] lets the caller tie the connection to one network, e.g. Wi-Fi without internet. */
-data class AtvAddress(
-    val host: String,
-    val socketFactory: SocketFactory = SocketFactory.getDefault(),
-)
-
 internal fun X509Certificate.keyFingerprint(): String =
     MessageDigest.getInstance("SHA-256").digest(publicKey.encoded).joinToString("") { "%02x".format(it) }
-
-internal fun AtvAddress.openPlain(): Socket = socketFactory.createSocket()
 
 /** [expectedKey] is null only while pairing, where the code on the screen proves the TV's key instead. */
 internal fun Socket.startTls(address: AtvAddress, port: Int, identity: ClientIdentity, expectedKey: String?): SSLSocket {
@@ -44,18 +30,6 @@ internal fun Socket.startTls(address: AtvAddress, port: Int, identity: ClientIde
     val context = SSLContext.getInstance("TLS")
     context.init(arrayOf(SingleKeyManager(identity)), arrayOf(PinnedTrustManager(expectedKey)), null)
     return context.socketFactory.createSocket(this, address.host, port, true) as SSLSocket
-}
-
-/** Notices a dead TV even while keys are being sent, which the TV never answers. */
-internal fun Socket.closeWhenUnacknowledged(limit: Duration) {
-    try {
-        ParcelFileDescriptor.fromSocket(this)?.use {
-            Os.setsockoptInt(it.fileDescriptor, OsConstants.IPPROTO_TCP, OsConstants.TCP_USER_TIMEOUT, limit.inWholeMilliseconds.toInt())
-        }
-    } catch (e: ErrnoException) {
-        // Not vital: without it, a dead TV is noticed once the user stops pressing keys.
-        Log.w("AtvTls", "No limit on unacknowledged data", e)
-    }
 }
 
 internal fun Throwable.causedByWrongKey(): Boolean =

@@ -13,10 +13,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
-import com.tvremote.androidtv.AtvStatus
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.TextBox
+import com.tvremote.core.AtvStatus
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.Phase
+import com.tvremote.core.TextBox
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.junit.Rule

@@ -1,7 +1,7 @@
 package com.tvremote.app
 
 import androidx.datastore.core.DataStoreFactory
-import com.tvremote.androidtv.SavedTv
+import com.tvremote.core.SavedTv
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest

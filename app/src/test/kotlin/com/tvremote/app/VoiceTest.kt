@@ -6,11 +6,8 @@ import android.os.Looper
 import android.view.KeyEvent
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
-import com.tvremote.androidtv.AtvAddress
 import com.tvremote.androidtv.AtvSession
 import com.tvremote.androidtv.FakeTv
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.SavedTv
 import com.tvremote.androidtv.TestIdentity
 import com.tvremote.androidtv.greet
 import com.tvremote.androidtv.proto.RemoteAppInfo
@@ -18,6 +15,9 @@ import com.tvremote.androidtv.proto.RemoteImeKeyInject
 import com.tvremote.androidtv.proto.RemoteMessage
 import com.tvremote.androidtv.proto.RemoteVoiceBegin
 import com.tvremote.androidtv.proto.RemoteVoiceEnd
+import com.tvremote.core.AtvAddress
+import com.tvremote.core.Phase
+import com.tvremote.core.SavedTv
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger

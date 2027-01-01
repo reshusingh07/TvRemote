@@ -45,10 +45,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
-import com.tvremote.androidtv.DiscoveredTv
-import com.tvremote.androidtv.SavedTv
 import com.tvremote.app.R
 import com.tvremote.app.paired
+import com.tvremote.core.DiscoveredTv
+import com.tvremote.core.SavedTv
 
 private const val LINK_DOTS = 3
 private const val SETUP_BUTTON_WIDTH = 0.8f

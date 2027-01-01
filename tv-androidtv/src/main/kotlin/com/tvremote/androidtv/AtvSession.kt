@@ -14,6 +14,15 @@ import com.tvremote.androidtv.proto.RemoteSetActive
 import com.tvremote.androidtv.proto.RemoteTextFieldStatus
 import com.tvremote.androidtv.proto.RemoteVoiceBegin
 import com.tvremote.androidtv.proto.RemoteVoiceEnd
+import com.tvremote.core.AtvAddress
+import com.tvremote.core.AtvException
+import com.tvremote.core.AtvStatus
+import com.tvremote.core.KeyAction
+import com.tvremote.core.TextBox
+import com.tvremote.core.TvSession
+import com.tvremote.core.Volume
+import com.tvremote.core.closeWhenUnacknowledged
+import com.tvremote.core.openPlain
 import java.io.IOException
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -43,30 +52,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString.Companion.toByteString
 
-data class Volume(val level: Int, val max: Int, val muted: Boolean)
-
-/** The text box that is in use on the TV. Every report has another [counter], also when the text is the same. */
-data class TextBox(val counter: Int, val label: String, val text: String)
-
-data class AtvStatus(
-    val ready: Boolean = false,
-    val model: String? = null,
-    val poweredOn: Boolean? = null,
-    val volume: Volume? = null,
-    val foregroundApp: String? = null,
-    val textBox: TextBox? = null,
-    val features: Int = 0,
-    val lastRejected: String? = null,
-) {
-    val hasVoice: Boolean get() = features and VOICE != 0
-}
-
 /** In samples of 16 bits per second, one channel. */
 const val VOICE_SAMPLE_RATE = 16_000
-
-private const val VOICE = 8
-
-enum class KeyAction { PRESS, HOLD_START, HOLD_END }
 
 /** The control connection to one paired TV. [tvKey] is the fingerprint returned by [AtvPairing.finish]. */
 class AtvSession(
@@ -78,9 +65,9 @@ class AtvSession(
     private val onMessage: (String) -> Unit = {},
     /** The TV pings once nothing was exchanged for 5 seconds, so this much silence from both sides means it is gone. */
     private val silenceLimit: Duration = 16.seconds,
-) {
+) : TvSession {
     private val _status = MutableStateFlow(AtvStatus())
-    val status: StateFlow<AtvStatus> = _status.asStateFlow()
+    override val status: StateFlow<AtvStatus> = _status.asStateFlow()
 
     @Volatile
     private var outbox: Channel<RemoteMessage>? = null
@@ -98,14 +85,14 @@ class AtvSession(
     private var lastExchangeAt = 0L
 
     /** Null before the first message. Normally long while keys are sent: the TV answers none and pings only when idle. */
-    val silence: Duration? get() = lastHeardAt?.let { (System.nanoTime() - it).nanoseconds }
+    override val silence: Duration? get() = lastHeardAt?.let { (System.nanoTime() - it).nanoseconds }
 
     @Volatile
-    var pings = 0
+    override var pings = 0
         private set
 
     /** Connects and serves the connection until it is lost, then throws. Cancel to disconnect. */
-    suspend fun run(): Nothing = coroutineScope {
+    override suspend fun run(): Nothing = coroutineScope {
         val plain = address.openPlain()
         var socket: Socket = plain
         // Blocking reads ignore cancellation; closing the socket is what ends them.
@@ -169,7 +156,7 @@ class AtvSession(
     }
 
     /** False when not connected. Keys are never kept for later: a late key press would surprise the user. */
-    fun sendKey(keyCode: Int, action: KeyAction = KeyAction.PRESS): Boolean {
+    override fun sendKey(keyCode: Int, action: KeyAction): Boolean {
         val direction = when (action) {
             KeyAction.PRESS -> RemoteDirection.SHORT
             KeyAction.HOLD_START -> RemoteDirection.START_LONG
@@ -182,7 +169,7 @@ class AtvSession(
      * Types into the focused field. Whether it appends or replaces depends on the TV app.
      * Right after a delete key a real TV garbles it, so wait until [AtvStatus.textBox] shows the deletion.
      */
-    fun sendText(text: String): Boolean {
+    override fun sendText(text: String): Boolean {
         val edit = RemoteEditInfo(insert = 1, text_field_status = RemoteImeObject(text.length, text.length, text))
         return send(RemoteMessage(remote_ime_batch_edit = RemoteImeBatchEdit(textField.ime, textField.field, listOf(edit))))
     }
@@ -196,7 +183,7 @@ class AtvSession(
      * Opens the TV's voice search and lets it hear [sound] until it has heard enough. One at a time.
      * [sound] is only collected once the TV listens. False when it does not, or when the connection is lost meanwhile.
      */
-    suspend fun speak(sound: Flow<ByteArray>): Boolean {
+    override suspend fun speak(sound: Flow<ByteArray>): Boolean {
         isVoiceWanted = true
         try {
             if (!status.value.hasVoice || !sendKey(KEYCODE_SEARCH)) return false
@@ -258,7 +245,7 @@ class AtvSession(
 
     private companion object {
         // Ping, keys, text input, voice, power state, volume, app links.
-        const val WANTED_FEATURES = 1 or 2 or 4 or VOICE or 32 or 64 or 512
+        const val WANTED_FEATURES = 1 or 2 or 4 or AtvStatus.VOICE or 32 or 64 or 512
         const val KEYCODE_SEARCH = 84
         const val CHANNEL_IN_MONO = 16
         const val ENCODING_PCM_16BIT = 2

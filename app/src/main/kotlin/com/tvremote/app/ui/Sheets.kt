@@ -37,12 +37,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.DiscoveredTv
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.SavedTv
 import com.tvremote.app.R
 import com.tvremote.app.hasTwin
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.DiscoveredTv
+import com.tvremote.core.Phase
+import com.tvremote.core.SavedTv
 
 @Composable
 private fun SheetColumn(title: String, content: @Composable ColumnScope.() -> Unit) {

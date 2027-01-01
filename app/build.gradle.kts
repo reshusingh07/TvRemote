@@ -32,6 +32,7 @@ wire {
 }
 
 dependencies {
+    implementation(project(":tv-core"))
     implementation(project(":tv-androidtv"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(platform(libs.compose.bom))

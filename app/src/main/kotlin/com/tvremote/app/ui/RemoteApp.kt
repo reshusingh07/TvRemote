@@ -28,7 +28,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.tvremote.androidtv.Phase
 import com.tvremote.app.R
 import com.tvremote.app.RemoteState
 import com.tvremote.app.RemoteViewModel
@@ -37,6 +36,7 @@ import com.tvremote.app.Screen
 import com.tvremote.app.Voice
 import com.tvremote.app.hasTwin
 import com.tvremote.app.screenFor
+import com.tvremote.core.Phase
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 

@@ -5,7 +5,10 @@ import com.tvremote.androidtv.proto.Options
 import com.tvremote.androidtv.proto.OuterMessage
 import com.tvremote.androidtv.proto.PairingRequest
 import com.tvremote.androidtv.proto.Secret
-import java.io.Closeable
+import com.tvremote.core.AtvAddress
+import com.tvremote.core.AtvException
+import com.tvremote.core.TvPairing
+import com.tvremote.core.openPlain
 import java.io.IOException
 import java.math.BigInteger
 import java.net.Socket
@@ -19,18 +22,17 @@ import okio.ByteString.Companion.toByteString
 
 const val PAIRING_CODE_LENGTH = 6
 
-/** One pairing attempt: [start] makes the TV show a code, [finish] sends it back. */
 class AtvPairing(
     private val address: AtvAddress,
     private val identity: ClientIdentity,
     private val port: Int = PAIRING_PORT,
-) : Closeable {
+) : TvPairing {
     private val plain: Socket = address.openPlain()
 
     @Volatile
     private var tls: SSLSocket? = null
 
-    suspend fun start(clientName: String): Unit = withContext(Dispatchers.IO) {
+    override suspend fun start(clientName: String): Unit = withContext(Dispatchers.IO) {
         val socket = plain.startTls(address, port, identity, expectedKey = null).also { tls = it }
         socket.soTimeout = REPLY_TIMEOUT_MS
         socket.startHandshake()
@@ -47,7 +49,7 @@ class AtvPairing(
      * Returns the TV's key fingerprint, to be passed to [AtvSession] from now on.
      * After [AtvException.WrongCode] nothing was sent, so the same attempt can be retried.
      */
-    suspend fun finish(code: String): String = withContext(Dispatchers.IO) {
+    override suspend fun finish(code: String): String = withContext(Dispatchers.IO) {
         val socket = tls ?: throw IOException("Pairing was not started")
         val tvCertificate = socket.session.peerCertificates.first() as X509Certificate
         val secret = pairingSecret(

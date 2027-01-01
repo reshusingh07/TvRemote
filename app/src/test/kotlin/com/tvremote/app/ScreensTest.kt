@@ -1,7 +1,7 @@
 package com.tvremote.app
 
-import com.tvremote.androidtv.DiscoveredTv
-import com.tvremote.androidtv.SavedTv
+import com.tvremote.core.DiscoveredTv
+import com.tvremote.core.SavedTv
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

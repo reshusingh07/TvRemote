@@ -6,20 +6,21 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.tvremote.androidtv.AtvAddress
-import com.tvremote.androidtv.AtvException
 import com.tvremote.androidtv.AtvPairing
 import com.tvremote.androidtv.AtvSession
 import com.tvremote.androidtv.ClientIdentity
-import com.tvremote.androidtv.ConnectionState
-import com.tvremote.androidtv.DiscoveredTv
-import com.tvremote.androidtv.KeyAction
-import com.tvremote.androidtv.Phase
-import com.tvremote.androidtv.SavedTv
-import com.tvremote.androidtv.TvConnection
 import com.tvremote.androidtv.discoverAndroidTvs
 import com.tvremote.androidtv.loadKeystoreIdentity
-import com.tvremote.androidtv.networkArrivals
+import com.tvremote.core.AtvAddress
+import com.tvremote.core.AtvException
+import com.tvremote.core.ConnectionState
+import com.tvremote.core.DiscoveredTv
+import com.tvremote.core.KeyAction
+import com.tvremote.core.Phase
+import com.tvremote.core.SavedTv
+import com.tvremote.core.TvConnection
+import com.tvremote.core.TvSession
+import com.tvremote.core.networkArrivals
 import java.io.IOException
 import javax.net.SocketFactory
 import kotlinx.coroutines.CancellationException
@@ -104,7 +105,7 @@ internal fun screenFor(state: RemoteState, isAllowed: Boolean): Screen? = when {
 internal class RemoteViewModel @JvmOverloads constructor(
     application: Application,
     loadIdentity: suspend () -> ClientIdentity = ::loadKeystoreIdentity,
-    private val openSession: ((tv: SavedTv, location: DiscoveredTv) -> AtvSession)? = null,
+    private val openSession: ((tv: SavedTv, location: DiscoveredTv) -> TvSession)? = null,
 ) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(RemoteState())
     val state: StateFlow<RemoteState> = _state.asStateFlow()
@@ -423,7 +424,7 @@ internal class RemoteViewModel @JvmOverloads constructor(
 
     fun forgetVoiceFailure() = _state.update { if (it.voice == Voice.FAILED) it.copy(voice = Voice.OFF) else it }
 
-    private fun send(what: String, command: AtvSession.() -> Boolean): Boolean {
+    private fun send(what: String, command: TvSession.() -> Boolean): Boolean {
         val isSent = connection?.send(command) == true
         if (!isSent) log("Not connected, $what dropped")
         return isSent
